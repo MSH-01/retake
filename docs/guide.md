@@ -145,7 +145,7 @@ mark('results')
 loop()
 ```
 
-They do nothing outside the studio. Inside it, `retake-studio` always resolves; if your app builds the same component, run `npm install retake-studio` in the project so its build can find the import too. The npm package called `retake` is a different project. `end()` marks a one-shot animation as finished. [Stageshow](https://github.com/benjitaylor/stageshow) scenes need none of this: Retake reads their steps and loops directly.
+They do nothing outside the studio. Inside it, `retake-studio` always resolves; if your app builds the same component, run `npm install retake-studio` in the project so its build can find the import too. The npm package called `retake` is a different project. `end()` marks a one-shot animation as finished. [Stageshow](https://github.com/benjitaylor/skills/tree/main/stageshow) scenes need none of this: Retake reads their steps and loops directly.
 
 ## Compositions
 

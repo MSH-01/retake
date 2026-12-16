@@ -4,7 +4,7 @@ Copyright 2026 Mohammed Hussain
 This product is licensed under the Apache License, Version 2.0 (see LICENSE),
 except for the parts below.
 
-app/clock.ts is adapted from Stageshow (https://github.com/benjitaylor/stageshow),
+app/clock.ts is adapted from Stageshow (https://github.com/benjitaylor/skills/tree/main/stageshow),
 under the MIT License:
 
 Copyright (c) 2026 Benji Taylor

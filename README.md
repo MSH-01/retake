@@ -85,4 +85,4 @@ npm test           # installs a packed copy and makes a video with it
 
 ## License
 
-[Apache 2.0](LICENSE). `app/clock.ts` is adapted from [Stageshow](https://github.com/benjitaylor/stageshow), MIT, by Benji Taylor; see [NOTICE](NOTICE). The interface icons are [Nucleo](https://nucleoapp.com)'s, under their own license, and aren't covered by Apache 2.0.
+[Apache 2.0](LICENSE). `app/clock.ts` is adapted from [Stageshow](https://github.com/benjitaylor/skills/tree/main/stageshow), MIT, by Benji Taylor; see [NOTICE](NOTICE). The interface icons are [Nucleo](https://nucleoapp.com)'s, under their own license, and aren't covered by Apache 2.0.
