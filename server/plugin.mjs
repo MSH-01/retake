@@ -260,9 +260,10 @@ export function retakePlugin({ config, store, skip = [] }) {
           }
           if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' })
           if (!url) return send(res, 503, { error: 'Not listening yet' })
-          const { scene, layout, format, fps, scale, sound, tune, duration } = await bodyOf(req)
+          const { scene, layout, format, fps, scale, sound, tune, duration, at } = await bodyOf(req)
           if (!store.valid(scene) || !widthOf(scene, layout)) return send(res, 400, { error: 'Bad scene or layout' })
           if (!Object.hasOwn(FORMATS, format) || !FORMATS[format].fps.includes(fps) || !SCALES.includes(scale)) return send(res, 400, { error: 'Bad export settings' })
+          if (format === 'png' && !(Number.isFinite(at) && at >= 0 && at <= 180_000)) return send(res, 400, { error: 'Stills work in the first 3 minutes of a scene' })
           return send(res, 200, {
             export: exporter.start(url, {
               scene,
@@ -273,6 +274,7 @@ export function retakePlugin({ config, store, skip = [] }) {
               sound: Boolean(sound),
               tune: typeof tune === 'string' ? tune.slice(0, 200_000) : '',
               duration: Number.isFinite(duration) ? duration : null,
+              at,
             }),
           })
         } catch (error) {

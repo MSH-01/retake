@@ -17,3 +17,4 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: node --check bin/retake.mjs && for f in server/*.mjs; do node --check "$f"; done
+      - run: npm test

@@ -11,7 +11,9 @@ const WINDOWS = process.platform === 'win32'
 const onPath = (name) => (process.env.PATH ?? '').split(delimiter).filter(Boolean).flatMap((dir) => (WINDOWS ? ['.exe', '.cmd'] : ['']).map((end) => join(dir, name + end))).find((file) => existsSync(file))
 
 // `retake` when that is this copy; otherwise its full path, so the agent starts the Retake you clicked in
-function command() {
+export function command() {
+  // npx keeps its copies in a cache that gets cleared
+  if (/[\\/]_npx[\\/]/.test(BIN)) return ['npx', '-y', 'retake-studio', 'mcp']
   const linked = onPath('retake')
   try {
     if (linked && (WINDOWS || realpathSync(linked) === realpathSync(BIN))) return ['retake', 'mcp']

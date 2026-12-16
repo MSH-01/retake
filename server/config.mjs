@@ -176,7 +176,7 @@ function playwrightBrowsers() {
   return shells.flatMap((name) => {
     const dir = join(cache, name)
     try {
-      return readdirSync(dir).map((sub) => join(dir, sub, 'chrome-headless-shell'))
+      return readdirSync(dir).map((sub) => join(dir, sub, process.platform === 'win32' ? 'chrome-headless-shell.exe' : 'chrome-headless-shell'))
     } catch {
       return []
     }

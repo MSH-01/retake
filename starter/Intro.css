@@ -1,0 +1,5 @@
+.intro { display: grid; place-content: center; gap: 20px; height: 720px; background: #f6f5f2; color: #191817; font-family: system-ui, sans-serif; text-align: center; }
+.intro-title { margin: 0; font-size: 76px; font-weight: 600; letter-spacing: -.04em; animation: intro-up 800ms cubic-bezier(.2, .8, .2, 1) both; }
+.intro-line { margin: 0; color: #77726a; font-size: 30px; letter-spacing: -.01em; animation: intro-in 800ms cubic-bezier(.2, .8, .2, 1) 1400ms both; }
+@keyframes intro-up { from { transform: translateY(24px); } }
+@keyframes intro-in { from { opacity: 0; transform: translateY(24px); } }

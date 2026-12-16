@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { dataFolder } from './config.mjs'
 
 const STEP_TIMEOUT = 30000
 const MAX_SECONDS = 180
-export const FORMATS = { mp4: { fps: [60, 30], type: 'video/mp4' }, gif: { fps: [20], type: 'image/gif' } }
+export const FORMATS = { mp4: { fps: [60, 30], type: 'video/mp4' }, gif: { fps: [20], type: 'image/gif' }, png: { fps: [60], type: 'image/png' } }
 export const SCALES = [1, 2, 3]
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -14,7 +14,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const stamp = () => {
   const now = new Date()
   const two = (n) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`
+  return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}${String(now.getMilliseconds()).padStart(3, '0')}`
 }
 
 function encoderArgs({ format, fps, audio, start, duration, out }) {
@@ -39,7 +39,7 @@ export function createExports({ root, chrome, scenes, onChange }) {
   const describe = (item) =>
     item && { id: item.id, scene: item.scene, layout: item.layout, format: item.format, status: item.status, done: item.done, total: item.total, file: item.file, path: `${dataFolder(root)}/exports/${item.file}`, error: item.error }
 
-  async function render(item, { url, width, tune, fps, scale, audio, duration }) {
+  async function render(item, { url, width, tune, fps, scale, audio, duration, at }) {
     const out = join(dir, item.file)
     const steps = 60 / fps
     let browser = null
@@ -55,15 +55,44 @@ export function createExports({ root, chrome, scenes, onChange }) {
       const page = await context.newPage()
       if (tune) await page.addInitScript((css) => { window.__retakeTune = css }, tune)
       const run = (fn, arg) => guard(page.evaluate(fn, arg))
-      await guard(page.goto(`${url}/?embed=${item.scene}&layout=${item.layout}&still=0&proxy=1`, { waitUntil: 'load' }))
-      for (let i = 0; i < 300 && !(await run(() => Boolean(window.__studio))); i++) await sleep(100)
-      let state = await run(() => window.__studio.state())
-      for (let i = 0; i < 600 && state.loop < 1 && !state.ended; i++) state = await run(() => window.__studio.step(1))
+      const open = async () => {
+        await guard(page.goto(`${url}/?embed=${item.scene}&layout=${item.layout}&still=0&proxy=1`, { waitUntil: 'load' }))
+        for (let i = 0; i < 300 && !(await run(() => Boolean(window.__studio))); i++) await sleep(100)
+        let first = await run(() => window.__studio.state())
+        for (let i = 0; i < 600 && first.loop < 1 && !first.ended; i++) first = await run(() => window.__studio.step(1))
+        return first
+      }
+      let state = await open()
       const box = await run(() => {
         const r = document.getElementById('scene').getBoundingClientRect()
         return { x: r.x, y: r.y, width: Math.round(r.width), height: Math.round(r.height) }
       })
       const cdp = await context.newCDPSession(page)
+      const shoot = async (fast) => Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: fast, captureBeyondViewport: box.height > 1000, clip: { ...box, scale } })).data, 'base64')
+
+      if (item.format === 'png') {
+        // Stepped there like a video is, so the still is the same frame a video would have
+        const goTo = async (time) => {
+          item.done = 0
+          item.total = Math.max(1, Math.round(((time - state.position) * 60) / 1000))
+          while (item.done < item.total && time > state.position && !state.ended && state.loop < 2) {
+            const frames = Math.min(20, item.total - item.done)
+            state = await run((n) => window.__studio.step(n), frames)
+            item.done += frames
+            onChange(describe(item))
+          }
+        }
+        await goTo(at)
+        if (state.loop >= 2) {
+          // It went past the end and started over, so take the last frame
+          const { length } = state
+          state = await open()
+          await goTo(length - 1000 / 60)
+        }
+        await writeFile(out, await guard(shoot(false)))
+        item.status = 'ready'
+        return
+      }
 
       encoder = spawn('ffmpeg', encoderArgs({ format: item.format, fps, audio, start: state.position, duration, out }), { stdio: ['pipe', 'ignore', 'pipe'] })
       let log = ''
@@ -78,8 +107,8 @@ export function createExports({ root, chrome, scenes, onChange }) {
       failed.catch(() => {})
 
       while (true) {
-        const { data } = await Promise.race([guard(cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: box.height > 1000, clip: { ...box, scale } })), failed])
-        if (!encoder.stdin.write(Buffer.from(data, 'base64'))) await Promise.race([guard(once(encoder.stdin, 'drain')), failed])
+        const data = await Promise.race([guard(shoot(true)), failed])
+        if (!encoder.stdin.write(data)) await Promise.race([guard(once(encoder.stdin, 'drain')), failed])
         item.done += 1
         if (item.done % 10 === 0) onChange(describe(item))
         state = await run((n) => window.__studio.step(n), steps)
@@ -107,15 +136,15 @@ export function createExports({ root, chrome, scenes, onChange }) {
 
   return {
     state: () => describe(job ?? last),
-    start(url, { scene, layout, format, fps, scale, sound, tune, duration }) {
+    start(url, { scene, layout, format, fps, scale, sound, tune, duration, at }) {
       if (job) throw new Error('An export is already running')
       const { widths, audio } = scenes.get(scene)
-      const item = { id: stamp(), scene, layout, format, status: 'rendering', done: 0, total: duration ? Math.ceil((duration * fps) / 1000) : null, cancelled: false, error: undefined }
+      const item = { id: stamp(), scene, layout, format, status: 'rendering', done: 0, total: duration && format !== 'png' ? Math.ceil((duration * fps) / 1000) : null, cancelled: false, error: undefined }
       item.file = `${scene}-${layout}-${item.id}.${format}`
       item.stopped = new Promise((_, reject) => { item.stop = reject })
       item.stopped.catch(() => {})
       job = item
-      void render(item, { url, width: widths[layout], tune, fps, scale, audio: sound && format === 'mp4' ? audio : null, duration })
+      void render(item, { url, width: widths[layout], tune, fps, scale, audio: sound && format === 'mp4' ? audio : null, duration, at })
       return describe(item)
     },
     cancel() {

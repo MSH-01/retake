@@ -1,12 +1,30 @@
+import { readFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import * as z from 'zod/v4'
 import { createHandoff, workable } from './handoff.mjs'
 import { notedScenes, watchConfig } from './config.mjs'
 import { message } from './store.mjs'
+import { createStudio } from './studio.mjs'
+
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+
+// The skill file without its frontmatter
+export const readGuide = () => readFileSync(new URL('../skills/retake/SKILL.md', import.meta.url), 'utf8').replace(/^---\n[\s\S]*?\n---\n+/, '')
+
+const guideTool = {
+  spec: {
+    description: 'How to make a video with retake: setting up a project, writing scenes that work on its timeline, checking frames, exporting, and working through notes. Read it before creating or changing a scene.',
+    inputSchema: z.object({}),
+  },
+  run: async () => ({ content: [{ type: 'text', text: readGuide() }] }),
+}
 
 const INSTRUCTIONS = `retake is a video editing studio where every clip is a React component. The user pins notes to moments in a scene, then presses Start agent to hand them to you.
+
+To make a video, or to write or change a scene, call guide first. It also covers setting up a folder that has no retake.config.json, where guide is the only tool until there is one.
 
 Work through notes like this:
 1. Call watch_notes. It waits until the user presses Start agent, then returns the notes to work on.
@@ -19,23 +37,18 @@ Aim to resolve every note. The changed animation is the answer, so do not write 
 
 A <channel source="retake"> event means the user pressed Start agent: call watch_notes to collect the notes.`
 
-export async function serveMcp({ config, store }) {
+const serverInfo = { name: 'retake', version: VERSION }
+
+/** The agent's tools for one project: `retake mcp` serves them, and `retake <tool>` runs one from a shell. */
+export function createTools({ config, store }) {
+  const tools = new Map([['guide', guideTool]])
+  const tool = (name, spec, run) => tools.set(name, { spec, run })
   const handoff = createHandoff(config.root)
-  watchConfig(config)
+  const studio = createStudio({ config, store })
+  const studioUrl = studio.url
 
   const seconds = (ms) => `${(ms / 1000).toFixed(2)}s`
   const signed = (ms) => `${ms < 0 ? '-' : '+'}${(Math.abs(ms) / 1000).toFixed(2)}s`
-
-  async function studioUrl() {
-    const info = await store.readInfo()
-    if (!info?.url) return null
-    try {
-      const response = await fetch(`${info.url}/__retake/scenes`, { signal: AbortSignal.timeout(1500) })
-      return response.ok ? info.url : null
-    } catch {
-      return null
-    }
-  }
 
   function describe(note, url) {
     return {
@@ -84,27 +97,7 @@ export async function serveMcp({ config, store }) {
     return taken
   }
 
-  async function screenshot({ scene, at, layout }) {
-    const url = await studioUrl()
-    if (!url) throw new Error('The studio is not running. Start it with `retake` in the project.')
-    const widths = config.scenes.get(scene)?.widths ?? {}
-    const width = widths[layout] ?? Object.values(widths)[0] ?? 880
-    const { chromium } = await import('playwright-core')
-    const browser = await chromium.launch({ executablePath: config.chrome })
-    try {
-      const page = await browser.newPage({ viewport: { width, height: 1000 }, deviceScaleFactor: 2 })
-      await page.goto(`${url}/?embed=${scene}&layout=${layout}&still=0&seek=${Math.round(at)}`, { waitUntil: 'load' })
-      await page.waitForSelector('html[data-seeked]', { timeout: 60000 })
-      const shot = await page.locator('#scene').screenshot()
-      return shot.toString('base64')
-    } finally {
-      await browser.close()
-    }
-  }
-
-  const server = new McpServer({ name: 'retake', version: '0.1.0' }, { instructions: INSTRUCTIONS, capabilities: { experimental: { 'claude/channel': {} } } })
-
-  server.registerTool(
+  tool(
     'scenes',
     {
       description: 'List the scenes retake knows about in this project (from retake.config.json): name, entry file, the widths it is reviewed at, its soundtrack (file, the track time scene 0 plays at, bpm and the track time of its first beat, all in seconds) when it has one, and how many notes are open on it. A scene with `clips` is a composition: it plays those scenes one after another (in and out trim a clip, in seconds), and has no file of its own. To change what happens in a clip, edit that scene; to change the order, the trims or the music, edit the composition in retake.config.json, which the studio reloads by itself. Notes left on a composition are kept on the clip they were left on.',
@@ -125,7 +118,7 @@ export async function serveMcp({ config, store }) {
     },
   )
 
-  server.registerTool(
+  tool(
     'list_notes',
     {
       description: 'List review notes left on animation timelines. Each note is pinned to a moment in an animation (a named step plus an offset, or a time) and asks for a change at that moment. A note pinned to an element carries `element`: its selector, text, React component chain, source file and line, box, computed styles, and every animation or transition running on it and its ancestors at that moment, with keyframes, timing and progress.',
@@ -144,7 +137,7 @@ export async function serveMcp({ config, store }) {
     },
   )
 
-  server.registerTool(
+  tool(
     'watch_notes',
     {
       description: 'Wait for the user to press Start agent in the studio, then return the notes to work on as a batch. Returns at once if they already pressed it. While this is waiting, the studio shows that an agent is listening. Loop: watch, then acknowledge, change and resolve each note without writing in its thread, then watch again. A note that is already in progress was left unfinished: finish it.',
@@ -177,7 +170,7 @@ export async function serveMcp({ config, store }) {
 
   const byId = { id: z.string().describe('The note id'), scene: z.string().optional() }
 
-  server.registerTool(
+  tool(
     'acknowledge',
     { description: 'Mark a note as seen, before working on it. The studio shows it as in progress.', inputSchema: z.object(byId) },
     async ({ id, scene }) => {
@@ -186,7 +179,7 @@ export async function serveMcp({ config, store }) {
     },
   )
 
-  server.registerTool(
+  tool(
     'reply',
     {
       description: 'Ask the user a question in a note thread. Only for when no reasonable change is possible without the answer: the note stays open and waits for them. Never use it to report progress or say what you did; resolve the note instead.',
@@ -198,7 +191,7 @@ export async function serveMcp({ config, store }) {
     },
   )
 
-  server.registerTool(
+  tool(
     'resolve',
     {
       description: 'Mark a note as done, once the change is in the source. This is how every note should end, and it needs no message. The studio keeps a version of the source for each note; `name` labels that version in its version list, so the user can tell attempts apart when comparing.',
@@ -214,7 +207,7 @@ export async function serveMcp({ config, store }) {
     },
   )
 
-  server.registerTool(
+  tool(
     'dismiss',
     {
       description: 'Close a note without changing anything, with the reason.',
@@ -226,29 +219,56 @@ export async function serveMcp({ config, store }) {
     },
   )
 
-  server.registerTool(
+  tool(
     'frame',
     {
-      description: 'Screenshot the demo at the exact frame a note is pinned to, or at any time in a scene. Needs the studio running (retake). Use it to check your own changes before resolving.',
+      description: 'Screenshot a scene at the exact frame a note is pinned to, or at any time in a scene. Needs the studio running (retake). Use it to check your own changes before resolving.',
       inputSchema: z.object({
         id: z.string().optional().describe('A note id; its scene, time and width are used'),
         scene: z.string().optional(),
-        at_ms: z.number().min(0).optional().describe('Time from the loop start, when no id is given'),
+        at_ms: z.number().min(0).optional().describe('Milliseconds from the start of the scene or composition, when no id is given. Past the end gives the last frame and the length'),
         layout: z.string().optional().describe('A width name from the scene, such as desktop'),
       }),
     },
     async ({ id, scene, at_ms, layout }) => {
-      const target = id ? await store.findNote(id, scene) : { scene, at: at_ms ?? 0, layout: layout ?? Object.keys(config.scenes.get(scene)?.widths ?? { desktop: 0 })[0] }
+      const target = id ? await store.findNote(id, scene) : { scene, at: at_ms ?? 0 }
       if (!target.scene) throw new Error('Give a note id, or a scene and at_ms')
-      const data = await screenshot({ scene: target.scene, at: target.at, layout: layout ?? target.layout })
+      const shot = await studio.frame({ scene: target.scene, at: target.at, layout: layout ?? target.layout })
       return {
         content: [
-          { type: 'image', data, mimeType: 'image/png' },
-          { type: 'text', text: `${target.scene} at ${seconds(target.at)} (${layout ?? target.layout})` },
+          { type: 'image', data: shot.data, mimeType: 'image/png' },
+          { type: 'text', text: `${target.scene} at ${seconds(shot.at)} (${shot.layout})${shot.length === null ? '' : `, its last frame: it is ${seconds(shot.length)} long`}` },
         ],
       }
     },
   )
+
+  tool(
+    'export',
+    {
+      description: 'Render a scene to a file and return its path. Needs the studio running (retake), and ffmpeg for mp4 and gif. The user can also export from the studio, so use this when they ask you for the file.',
+      inputSchema: z.object({
+        scene: z.string(),
+        format: z.enum(['mp4', 'gif', 'png']).optional().describe('Default mp4, with the soundtrack. png is one frame, at at_ms'),
+        scale: z.number().int().min(1).max(3).optional().describe('Pixels per CSS pixel. Default 2, which keeps slow-moving text smooth'),
+        fps: z.union([z.literal(60), z.literal(30)]).optional().describe('For mp4. Default 60'),
+        at_ms: z.number().min(0).max(180000).optional().describe('The frame to save, for png'),
+        layout: z.string().optional().describe('A width name from the scene. Default is its first'),
+      }),
+    },
+    async ({ scene, format = 'mp4', scale = 2, fps = 60, at_ms, layout }, ctx) => {
+      const job = await studio.export({ scene, layout, format, scale, fps, at: at_ms ?? 0, signal: ctx.mcpReq.signal })
+      return json({ file: join(config.root, job.path), scene, layout: job.layout, format })
+    },
+  )
+
+  return { tools, handoff }
+}
+
+async function serveProject(server, { config, store }) {
+  const { tools, handoff } = createTools({ config, store })
+  watchConfig(config)
+  for (const [name, { spec, run }] of tools) if (name !== 'guide') server.registerTool(name, spec, run)
 
   // Wakes an idle Claude Code session that loaded retake as a channel. Others ignore it, and the request waits for the next watch_notes.
   const announced = new Map([...config.scenes.keys()].map((scene) => [scene, handoff.requested(scene)]))
@@ -265,25 +285,31 @@ export async function serveMcp({ config, store }) {
   }
 
   await mkdir(store.notesDir, { recursive: true })
-  await server.connect(new StdioServerTransport())
   const requests = handoff.watch((file) => {
     if (file.endsWith('.request')) announce(file.slice(0, -'.request'.length))
   })
   requests.unref()
 }
 
-
-export async function serveIdle(cwd) {
-  const server = new McpServer({ name: 'retake', version: '0.1.0' })
-  server.registerTool(
-    'scenes',
-    {
-      description: 'List the animation scenes retake can review in this project. This folder has no retake.config.json, so there is nothing to review here.',
-      inputSchema: z.object({}),
-    },
-    async () => ({
-      content: [{ type: 'text', text: `No retake project here: there is no retake.config.json in ${cwd} or above. Run \`retake init\` in the project to set one up.` }],
-    }),
-  )
+/** Serves the project around this folder. Without one it offers only `guide`, and adds the rest when one is set up. */
+export async function serveMcp(openProject) {
+  const server = new McpServer(serverInfo, { instructions: INSTRUCTIONS, capabilities: { experimental: { 'claude/channel': {} } } })
+  server.registerTool('guide', guideTool.spec, guideTool.run)
+  let problem = null
+  const open = async () => {
+    try {
+      const project = await openProject()
+      if (project) await serveProject(server, project)
+      return Boolean(project)
+    } catch (error) {
+      // Such as a config that is half written; it gets read again
+      if (error.message !== problem) console.error(`[retake] ${error.message}`)
+      problem = error.message
+      return false
+    }
+  }
+  const retry = () => setTimeout(async () => { if (!(await open())) retry() }, 1000).unref()
+  const opened = await open()
   await server.connect(new StdioServerTransport())
+  if (!opened) retry()
 }

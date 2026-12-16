@@ -1,4 +1,4 @@
-import { mark } from 'retake'
+import { mark } from 'retake-studio'
 import { useEffect } from 'react'
 import '@fontsource-variable/geist'
 import './title.css'

@@ -14,6 +14,7 @@ Everything beyond the [README](../README.md).
 
 | Key | |
 |---|---|
+| ⌘K or ⌘⇧P | Search scenes, actions, steps and notes, or type a time to go to it. Ctrl instead of ⌘ on Windows and Linux |
 | Space | Play or pause |
 | ← → | Step one frame; with Shift, one second |
 | Home | Jump to the start |
@@ -25,6 +26,7 @@ Everything beyond the [README](../README.md).
 | + / - | Zoom the timeline in or out; 0 fits it all. Pinching or ⌘-scrolling on it works too |
 | G | Show or hide a grid over the preview; it isn't exported |
 | Enter | Send; Shift+Enter for a new line |
+| ⌘Enter | Start the agent on your notes, saving the one you're typing first. Ctrl instead of ⌘ on Windows and Linux |
 | Esc | Leave comment mode, or go back from a clip to its composition |
 | [ ] | Previous or next version |
 | ' | Flip back to the version you were just on |
@@ -46,7 +48,7 @@ Leave as many notes as you like, then press Start agent at the bottom of the Not
 
 ### Exporting
 
-Export in the top bar renders the scene at the current width to an MP4 (60 or 30 fps, with its soundtrack) or a GIF, at 1×, 2× or 3×. It steps the virtual clock, so no frame is dropped however slow the render, and it covers exactly one loop. It exports what you see, including tuning you haven't sent. Files are saved in `.retake/exports`. It needs [ffmpeg](https://ffmpeg.org) on your path, and doesn't involve the agent.
+Export in the top bar renders the scene at the current width to an MP4 (60 or 30 fps, with its soundtrack) or a GIF, at 1×, 2× or 3×. It steps the virtual clock, so no frame is dropped however slow the render, and it covers exactly one loop. Still, or the camera button above the preview, exports just the frame on screen, as a lossless PNG rendered fresh at that size: 3× is 4K for a 1280 × 720 scene. All of them export what you see, including tuning you haven't sent. Files are saved in `.retake/exports`. Videos and GIFs need [ffmpeg](https://ffmpeg.org) on your path. Exporting doesn't involve the agent.
 
 Export at 2× or 3× when text moves slowly, such as during a camera push. Chrome places glyphs on a quarter-pixel grid while shapes move freely, so at 1× slow-moving text steps and looks shaky. At 2× or 3× the steps become too small to see, and you can scale the file down afterwards.
 
@@ -62,7 +64,7 @@ Every change to the scene's source becomes a version, whether you made it or you
 
 ## The agent
 
-Press Connect next to your agent, at the bottom of the notes panel. It runs the agent's own `mcp add` command, which registers Retake's MCP server for all your projects. Sessions that are already open need restarting.
+Run `retake connect`, or press Connect next to your agent at the bottom of the notes panel. It runs the agent's own `mcp add` command, which registers Retake's MCP server for all your projects. Sessions that are already open need restarting.
 
 To register it yourself:
 
@@ -78,10 +80,11 @@ codex mcp add retake -- retake mcp
 
 `watch_notes` waits for up to an hour, so in `~/.codex/config.toml` give the server (Connect does this for you) a longer limit on tool calls: `tool_timeout_sec = 3700` under `[mcp_servers.retake]`. Other MCP clients can run `retake mcp` as a stdio server.
 
-In a folder without a `retake.config.json` it offers a single tool that says so, so it stays quiet in your other projects.
+In a folder without a `retake.config.json` it offers only `guide`, so it stays quiet in your other projects. Once `retake init` has run there, the rest appear without a restart.
 
 | Tool | What it does |
 |---|---|
+| `guide` | How to set up a project, write scenes and check them: [the same file](../skills/retake/SKILL.md) the README gives your agent |
 | `scenes` | The project's scenes and how many notes are open on each |
 | `list_notes` | Notes, open by default, with their moment, element and thread |
 | `watch_notes` | Waits for you to press Start agent, then returns the notes as a batch |
@@ -90,6 +93,9 @@ In a folder without a `retake.config.json` it offers a single tool that says so,
 | `resolve` | Marks a note done, with a name for the version it made |
 | `dismiss` | Closes a note without a change, with the reason |
 | `frame` | Screenshots a scene at a note's moment or any time (needs `retake` running) |
+| `export` | Renders a scene to MP4, GIF or PNG and returns the file's path (needs `retake` running) |
+
+Each one also runs from a shell, with its options as flags, so an agent can use Retake before its MCP server has loaded: `retake frame --scene intro --at_ms 1200`. `retake help` lists them.
 
 The loop is: watch, acknowledge, change, `frame` to check, resolve, watch again. Asking your agent to "watch my retake notes" is enough: it keeps listening for the button after each batch. The server tells it to resolve notes rather than write in their threads.
 
@@ -123,7 +129,7 @@ claude --dangerously-load-development-channels server:retake
 - `alias`: import aliases the component uses, such as `@` → `src`.
 - `chrome`: path to Chrome. Found automatically when Chrome or a Playwright browser is installed; `CHROME_PATH` also works.
 
-Retake loads your scene with your project's own React, so it behaves as it does in your app. Notes are stored in `.retake/notes/<scene>.json`; commit them if you want the review history with the code. Scans and stills are cached in `node_modules/.cache/retake`.
+Retake loads your scene with your project's own React, so it behaves as it does in your app. Notes are stored in `.retake/notes/<scene>.json`; commit them if you want the review history with the code. `retake init` adds a `.gitignore` that leaves out versions and exports. Scans and stills are cached in `node_modules/.cache/retake`.
 
 ## Timelines
 
@@ -132,14 +138,14 @@ A scene that plays by itself, on mount or as a loop, works as it is: Retake find
 Name the steps so notes survive retiming, and say where a loop restarts:
 
 ```tsx
-import { mark, loop } from 'retake'
+import { mark, loop } from 'retake-studio'
 
 mark('search')
 mark('results')
 loop()
 ```
 
-They do nothing outside the studio. Inside it, `retake` always resolves; if your app builds the same component, run `npm link retake` in the project so its build can find the import too. `end()` marks a one-shot animation as finished. [Stageshow](https://github.com/benjitaylor/stageshow) scenes need none of this: Retake reads their steps and loops directly.
+They do nothing outside the studio. Inside it, `retake-studio` always resolves; if your app builds the same component, run `npm install retake-studio` in the project so its build can find the import too. The npm package called `retake` is a different project. `end()` marks a one-shot animation as finished. [Stageshow](https://github.com/benjitaylor/stageshow) scenes need none of this: Retake reads their steps and loops directly.
 
 ## Compositions
 

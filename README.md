@@ -14,40 +14,39 @@ Retake is for making videos like product launches and demos, where every clip is
 3. **Press Start agent.** It gets each note with the exact moment, the element, its source file and line, and the animations running on it. It makes the change, checks the frame and resolves the note.
 4. **Compare** the new version with the old one, then export.
 
-## Try it
+## Start with your agent
 
-You need Node 20.19 or later and Chrome. Exporting also needs [ffmpeg](https://ffmpeg.org). Retake isn't on npm yet, so install it from a clone:
+Open Claude Code, Codex or another coding agent in your project, or in an empty folder, and paste this:
 
-```sh
-git clone https://github.com/MSH-01/retake && cd retake
-npm install && npm link
-retake
+```text
+Read https://raw.githubusercontent.com/MSH-01/retake/main/skills/retake/SKILL.md and follow it to set up Retake here. Then make me a short launch video for this project.
 ```
 
-That opens the studio at http://127.0.0.1:4300 with two example scenes, and a composition that plays both. Press Space to play, or C to leave a comment.
+It installs Retake, opens the studio, writes the first scenes and checks its own frames. You watch at http://127.0.0.1:4300 and leave notes.
 
-## Use it in your project
-
-A scene is a file whose default export is a React component that animates, with CSS, the Web Animations API or `requestAnimationFrame`. Point Retake at one:
+To have your agent know Retake in every project, add the same file as a skill:
 
 ```sh
-cd your-project
-retake init src/Launch.tsx
-retake
+npx skills add MSH-01/retake
 ```
 
-This writes a `retake.config.json` and opens the studio on your scene. It runs with your project's own React, and usually needs no changes to the component.
+## Or set it up yourself
 
-## Connect your agent
-
-Retake talks to coding agents over MCP. Press Connect next to Claude Code or Codex, at the bottom of the studio's notes panel. That sets it up once, for every project. Or do it yourself:
+You need Node 20.19 or later and Chrome. Exporting video also needs [ffmpeg](https://ffmpeg.org).
 
 ```sh
-claude mcp add -s user retake -- retake mcp   # Claude Code
-codex mcp add retake -- retake mcp            # Codex
+npm install -g retake-studio
+cd your-project           # or an empty folder
+retake init               # a starter scene, or: retake init src/Hero.tsx
+retake connect            # adds Retake to Claude Code and Codex
+retake                    # opens the studio
 ```
 
-Then open your agent in the project and say "watch my retake notes". It waits until you press Start agent, works through the notes, and goes back to waiting. If you set Codex up yourself, it also needs [a longer timeout](docs/guide.md#the-agent) for that wait.
+Press Space to play, or C to leave a comment. Then open your agent in the same folder and say "watch my retake notes". It waits until you press Start agent, works through the notes, and goes back to waiting.
+
+A scene is a file whose default export is a React component that animates, with CSS, the Web Animations API or `requestAnimationFrame`. It runs with your project's own React, and usually needs no changes to the component.
+
+For another MCP client, add `retake mcp` as a stdio server. Every tool it offers also works from a shell; `retake help` lists them.
 
 ## What's in the studio
 
@@ -56,7 +55,7 @@ Then open your agent in the project and say "watch my retake notes". It waits un
 - **Versions** of every change, whether you or your agent made it. Press `'` to flip between two.
 - **Compositions** that play several scenes back to back as one video, each still editable on its own.
 - **A soundtrack** with its waveform and beat grid on the timeline.
-- **Export** to MP4 at up to 60 fps or GIF, at up to 3× size, with no dropped frames.
+- **Export** to MP4 at up to 60 fps or GIF, at up to 3× size, with no dropped frames, or save any frame as a PNG.
 
 The [guide](docs/guide.md) covers all of it, with the keyboard shortcuts, every config option and how it works.
 
@@ -79,10 +78,11 @@ Bugs and ideas are welcome in [issues](https://github.com/MSH-01/retake/issues).
 npm install
 npm run dev        # the studio, on the example scenes
 npm run typecheck
+npm test           # installs a packed copy and makes a video with it
 ```
 
 [`CONTEXT.md`](CONTEXT.md) maps the code.
 
 ## License
 
-[Apache 2.0](LICENSE). `app/clock.ts` is adapted from [Stageshow](https://github.com/benjitaylor/stageshow), MIT, by Benji Taylor; see [NOTICE](NOTICE) for that and the icons.
+[Apache 2.0](LICENSE). `app/clock.ts` is adapted from [Stageshow](https://github.com/benjitaylor/stageshow), MIT, by Benji Taylor; see [NOTICE](NOTICE). The interface icons are [Nucleo](https://nucleoapp.com)'s, under their own license, and aren't covered by Apache 2.0.

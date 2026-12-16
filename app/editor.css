@@ -227,8 +227,10 @@ button.ed-size:focus-visible { outline-offset: -2px; }
 .ed-group > button:not(.btn):disabled { opacity: .4; }
 .ed-group svg { width: 15px; height: 15px; }
 .ed-group > .ed-play { width: 44px; height: 28px; padding: 0; }
-.ed-group > .ed-speed:not(.btn) { width: 46px; font: 11.5px/1 var(--mono); }
+.ed-group > .ed-speed:not(.btn) { width: auto; padding: 0 9px 0 13px; font: 11.5px/1 var(--mono); }
 .ed-group > .ed-speed[data-on] { color: var(--strong); font-weight: 600; }
+.ed-speed + button::before { content: ''; position: absolute; left: 0; width: 1px; height: 12px; background: rgb(var(--tint) / .14); }
+.ed-group > .ed-speed + button:not(.btn) { position: relative; }
 .ed-time { font: 500 15px var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.02em; white-space: nowrap; }
 .ed-time span { margin-left: 6px; color: var(--ink-3); font-size: 12px; font-weight: 400; letter-spacing: 0; }
 .ed-reading { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
@@ -548,3 +550,24 @@ label.ed-export-row { cursor: pointer; }
 .ed-export-done span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ed-export-done a { color: var(--accent-text); font-weight: 500; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .ed-export-menu { animation: none; } }
+
+/* Search. Its full height is centred and the top stays put as results come and go. Group names sit in a column of their own, like the timeline's row names. */
+.ed-omni { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: max(16px, 50vh - 210px) 16px 16px; border: 0; background: transparent; color: var(--ink); font-size: 11px; }
+.ed-omni::backdrop { background: rgb(12 11 12 / .6); }
+.ed-omni-box { --names: 76px; display: flex; flex-direction: column; width: 100%; max-width: 480px; max-height: min(420px, 100%); margin: 0 auto; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 12px 24px -12px rgb(0 0 0 / .3); }
+.ed-omni label { display: flex; flex: none; align-items: stretch; height: 34px; border-bottom: 1px solid var(--line); color: var(--ink-3); }
+.ed-omni label svg { box-sizing: content-box; flex: none; align-self: center; width: 14px; height: 14px; padding: 0 calc(var(--names) - 26px) 0 12px; }
+.ed-omni input { flex: 1; min-width: 0; padding: 0 12px; border: 0; border-left: 1px solid var(--line); outline: none; background: transparent; color: var(--ink); font-size: 12px; }
+.ed-omni input::placeholder { color: var(--ink-3); }
+.ed-omni-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ed-omni-list [role=group] { display: grid; grid-template-columns: var(--names) minmax(0, 1fr); }
+.ed-omni-list [role=group] + [role=group] { border-top: 1px solid var(--line); }
+.ed-omni h3 { position: sticky; top: 0; align-self: start; margin: 0; padding-left: 12px; color: var(--ink-3); font: inherit; line-height: 26px; }
+.ed-omni-rows { border-left: 1px solid var(--line); }
+.ed-omni [role=option] { display: flex; align-items: center; gap: 12px; height: 26px; padding: 0 12px; color: var(--ink-2); cursor: pointer; }
+.ed-omni [role=option] + [role=option] { border-top: 1px solid var(--line-2); }
+.ed-omni [role=option][aria-selected=true] { background: rgb(var(--tint) / .1); color: var(--strong); }
+.ed-omni [role=option] span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-omni [role=option] small { flex: none; max-width: 50%; overflow: hidden; color: var(--ink-3); font: 10.5px/1.5 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.ed-omni-list p { margin: 0; padding: 0 12px 0 calc(var(--names) + 13px); color: var(--ink-3); line-height: 26px; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .ed-strip { grid-template-columns: minmax(0, 1fr) auto auto; } }

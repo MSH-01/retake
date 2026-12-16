@@ -1,7 +1,6 @@
 {
-  "name": "retake",
+  "name": "retake-studio",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Video editing studio for you and your agent",
   "keywords": [
@@ -29,16 +28,21 @@
   "license": "Apache-2.0",
   "bin": {
     "retake": "bin/retake.mjs",
-    "cue": "bin/retake.mjs"
+    "retake-studio": "bin/retake.mjs"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
   },
   "files": [
     "app",
     "bin",
     "server",
+    "skills",
     "src",
+    "starter",
     "LICENSE",
     "NOTICE",
     "README.md"
@@ -49,7 +53,8 @@
   "scripts": {
     "dev": "node bin/retake.mjs",
     "mcp": "node bin/retake.mjs mcp",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node test/smoke.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist-mono": "^5.3.1",

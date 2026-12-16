@@ -3,13 +3,15 @@ import { createRoot } from 'react-dom/client'
 import { scenes } from 'virtual:retake/scenes'
 import { TunePanel, type Picked } from './dials'
 import { describeTunes, groupsOf, rulesFor, untuned, type Group, type Tune, type Tuned } from './tune'
-import { AgentBar, Cover, ExportMenu, FRAME, NotesPanel, Timeline, Versions, beatAt, clipAt, closed, createNote, loadNotes, loadProxy, loadScan, patchNote, startAgent, saveScan, removeNote, subscribeStudio, timeOf, type CoverApi, type Layout, type Note, type Placed, type Proxy, type Reported, type Scan } from './studio'
+import { AgentBar, Cover, ExportMenu, FRAME, NotesPanel, Timeline, Versions, beatAt, clipAt, closed, createNote, loadNotes, loadProxy, loadScan, patchNote, startAgent, saveScan, seconds, removeNote, subscribeStudio, timeOf, workable, type CoverApi, type Layout, type Note, type Placed, type Proxy, type Reported, type Scan } from './studio'
 import { elementAt, inspect, labelOf, motionOf, startPicking, stopPicking, type Box, type Target } from './inspect'
 import { usePeaks, useSoundtrack } from './soundtrack'
-import { ChevronLeftIcon, ChevronRightIcon, CommentIcon, DimIcon, ExpandIcon, GridIcon, NoteIcon, PauseIcon, PlayIcon, ReduceIcon, SoundOffIcon, SoundOnIcon, TuneIcon } from './icons'
+import { CameraIcon, ChevronLeftIcon, ChevronRightIcon, CommentIcon, DimIcon, ExpandIcon, GridIcon, NoteIcon, PauseIcon, PlayIcon, ReduceIcon, SoundOffIcon, SoundOnIcon, TuneIcon } from './icons'
 import '@fontsource-variable/geist-mono'
 import './editor.css'
 import { MoreMenu, SceneMenu } from './menus'
+import { Omnibar, opensOmnibar, SEND_KEYS, sendsNotes, type Command } from './omnibar'
+import { readTheme, setTheme } from './theme'
 import { Logo } from './logo'
 
 /** The composition a clip was opened from. `from` is where the clip's own 0s falls in it. */
@@ -224,6 +226,12 @@ function Viewer() {
       })
     }, 400))
   }
+  // Notes and replies still on their way to the server, which the agent has to wait for
+  const writes = useRef(new Set<Promise<unknown>>())
+  const writing = (write: Promise<unknown>) => {
+    writes.current.add(write)
+    return write.finally(() => writes.current.delete(write))
+  }
   const submitText = (id: string, typed?: string) => {
     const note = notes.find(n => n.id === id)
     clearTimeout(draftTimers.current.get(id))
@@ -232,10 +240,10 @@ function Viewer() {
     if (!note) return
     const text = typed ?? note.text
     if (!text.trim() && note.thread.length === 0) { deleteNote(id); return }
-    void patchNote(note.scene, id, { text }).then(saved => {
+    void writing(patchNote(note.scene, id, { text }).then(saved => {
       if (drafts.current.get(id) === text) drafts.current.delete(id)
       upsert(saved)
-    })
+    }))
   }
   const saveDrafts = () => Promise.all([...drafts.current].map(async ([id, text]) => {
     clearTimeout(draftTimers.current.get(id))
@@ -243,8 +251,16 @@ function Viewer() {
     if (drafts.current.get(id) === text) drafts.current.delete(id)
     upsert(saved)
   }))
+  const sendNotes = async () => {
+    await Promise.all(writes.current)
+    await saveDrafts()
+    if (!(await loadAll()).some(workable)) return
+    setView(null)
+    setTab('notes')
+    await startAgent(name)
+  }
   const setStatus = (id: string, status: 'pending' | 'resolved') => void patchNote(sceneOf(id), id, { status }).then(upsert)
-  const reply = (id: string, text: string) => void patchNote(sceneOf(id), id, { reply: text }).then(upsert)
+  const reply = (id: string, text: string) => void writing(patchNote(sceneOf(id), id, { reply: text }).then(upsert))
   const deleteNote = (id: string) => { const scene = sceneOf(id); setNotes(list => list.filter(note => note.id !== id)); void removeNote(scene, id) }
   const everyFrame = (data: object) => {
     for (const frame of [...frames.current.values(), scanFrame.current]) frame?.contentWindow?.postMessage({ type: 'retake:control', ...data }, location.origin)
@@ -509,6 +525,9 @@ function Viewer() {
   const [view, setView] = useState<'big' | 'dim' | null>(null)
   const big = view === 'big'
   const [grid, setGrid] = useState(() => { try { return localStorage.getItem('retake:grid') === '1' } catch { return false } })
+  const [searching, setSearching] = useState(false)
+  const openExport = useRef<((still?: boolean) => void) | null>(null)
+  const toggleStill = () => { motionOverride.current = true; setStill(value => !value) }
   const toggleGrid = () => { try { localStorage.setItem('retake:grid', grid ? '0' : '1') } catch {} setGrid(!grid) }
   const toggleView = (next: 'big' | 'dim') => { setPicking(false); setView(view === next ? null : next) }
   const scale = !area.width ? 1 : big ? Math.min((area.width - 32) / width, (area.height - 88) / height) : Math.min(1, (area.width - 32) / width, (area.height - 32) / height)
@@ -617,6 +636,9 @@ function Viewer() {
   const pinned = placed.filter(note => note.target && (note.id === focusId || (!playing && Math.abs(note.time - reported.position) < 60)))
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (opensOmnibar(event)) { event.preventDefault(); omnibar(); return }
+      // A note being typed has had its Enter by now, so it is already saving
+      if (sendsNotes(event) && !document.querySelector('dialog[open]')) { event.preventDefault(); void sendNotes().catch(() => {}); return }
       const target = event.target as HTMLElement
       if (event.metaKey || event.ctrlKey || event.altKey || target.closest('input, textarea, select, [contenteditable]')) return
       if (event.key === 'Escape' && view) { event.preventDefault(); setView(null); return }
@@ -661,6 +683,52 @@ function Viewer() {
   const changeLayout = (key: string) => { setProxy(null); setScan(null); setLayout(key) }
   const nextWidth = widths.length > 1 ? widths[(widths.findIndex(([key]) => key === layout) + 1) % widths.length] : null
   const size = <><span>{layout}</span> {width} × {Math.round(height)}{scale < 0.995 && <em>{Math.round(scale * 100)}%</em>}</>
+  const omnibar = () => { setPicking(false); setSearching(true) }
+  const commands = (): Command[] => {
+    const list: Command[] = []
+    const add = (group: string, id: string, title: string, run: () => void, rest: Partial<Command> = {}) => { list.push({ group, id, title, run, ...rest }) }
+    const playable = !transportDisabled
+    const noting = playable && notesFor === name
+    if (parent) add('Scenes', 'back', `Back to ${titleOf(parent.name)}`, leaveClip, { keys: 'Esc' })
+    for (const scene of scenes) {
+      const owner = scene.clips ? undefined : scenes.find(whole => whole.clips?.some(clip => clip.scene === scene.name))
+      if (scene.name !== name && scene.name !== parent?.name) add('Scenes', `scene-${scene.name}`, scene.title, () => owner ? void openFrom(owner.name, owner.clips!.findIndex(clip => clip.scene === scene.name)) : openScene(scene.name), { hint: owner ? owner.title : scene.clips ? `${scene.clips.length} clips` : undefined, words: `open ${scene.name}` })
+    }
+    if (playable) {
+      add('Actions', 'play', playing ? 'Pause' : 'Play', togglePlay, { keys: 'Space' })
+      add('Actions', 'start', 'Go to the start', () => seek(0), { keys: 'Home', words: 'restart beginning' })
+    }
+    if (noting) {
+      add('Actions', 'comment', 'Comment on an element', () => { setView(null); pickWith('comment') }, { keys: 'C', words: 'pin' })
+      add('Actions', 'note', 'Add a note', () => { setView(null); void addNote() }, { keys: 'N' })
+    }
+    if (playable) add('Actions', 'tune', 'Tune an element', () => { setView(null); pickWith('tune') }, { keys: 'T', words: 'animation easing duration' })
+    if (notes.some(workable)) add('Actions', 'agent', 'Send notes to the agent', () => void sendNotes().catch(() => {}), { keys: SEND_KEYS, words: 'start claude codex' })
+    if (playable) {
+      add('Actions', 'export', 'Export video', () => openExport.current?.(), { words: 'render mp4 gif download save' })
+      add('Actions', 'still', 'Export this frame', () => openExport.current?.(true), { words: 'still image png screenshot picture download save' })
+    }
+    if (audio) add('Actions', 'mute', muted ? 'Unmute the soundtrack' : 'Mute the soundtrack', toggleMute, { keys: 'M', words: 'sound audio' })
+    if (playable) for (const value of [...SPEEDS].sort((a, b) => a - b)) if (value !== speed) add('Speed', `speed-${value}`, `${value}×`, () => setSpeed(value), { words: 'playback' })
+    add('View', 'big', big ? 'Close the large preview' : 'Fill the window', () => toggleView('big'), { keys: 'F', words: 'fullscreen expand' })
+    add('View', 'dim', view === 'dim' ? 'Stop darkening everything else' : 'Darken everything else', () => toggleView('dim'), { keys: 'D', words: 'dim focus' })
+    add('View', 'grid', grid ? 'Hide grid' : 'Show grid', toggleGrid, { keys: 'G' })
+    for (const [key, size] of widths) if (key !== layout) add('View', `layout-${key}`, `Switch to ${key}`, () => changeLayout(key), { hint: `${size} wide`, words: 'size layout resolution' })
+    for (const theme of ['system', 'light', 'dark'] as const) if (theme !== readTheme()) add('View', `theme-${theme}`, `${theme[0].toUpperCase()}${theme.slice(1)} theme`, () => setTheme(theme), { words: 'mode appearance' })
+    add('View', 'motion', still ? 'Turn off reduced motion' : 'Turn on reduced motion', toggleStill)
+    if (playable) {
+      const beats = comp ? (scan?.clips ?? []).flatMap(clip => clip.beats.filter(beat => beat.at >= clip.in && beat.at <= clip.in + clip.length).map(beat => ({ name: beat.name, at: clip.at + beat.at - clip.in, clip: titleOf(clip.scene) }))) : (scan?.beats ?? []).map(beat => ({ ...beat, clip: '' }))
+      beats.forEach((beat, index) => add('Moments', `beat-${index}`, beat.name, () => seek(beat.at), { hint: [beat.clip, seconds(beat.at)].filter(Boolean).join(' · '), words: 'go to step beat' }))
+    }
+    for (const note of placed) if (!closed(note) && note.text.trim()) add('Notes', `note-${note.id}`, note.text.trim().split('\n')[0], () => { setView(null); setTab('notes'); setFocusId(note.id); if (playable) seek(note.time) }, { hint: seconds(note.time), words: note.text })
+    return list
+  }
+  // "3.5", "3.5s" or "1:03.5"
+  const timeCommand = (query: string): Command | null => {
+    const match = /^(?:(\d+):)?(\d+(?:\.\d*)?|\.\d+)s?$/.exec(query)
+    const at = match ? (Number(match[1] ?? 0) * 60 + Number(match[2])) * 1000 : NaN
+    return transportDisabled || !(at <= (scan?.duration ?? -1)) ? null : { id: 'time', group: 'Go to', title: seconds(at), run: () => seek(at) }
+  }
   return <main className="ed" data-reduced-motion={still || undefined} data-picking={picking ? tool : undefined}>
     <header className="ed-bar">
       <div className="ed-bar-side">
@@ -669,7 +737,7 @@ function Viewer() {
         <Versions />
       </div>
       <div className="ed-bar-side ed-bar-end">
-        <ExportMenu example={name} layout={layout} width={width} height={height} duration={scan?.duration ?? null} hasAudio={Boolean(selected.audio)} disabled={transportDisabled} look={() => ({ tune: appliedCss.current })} />
+        <ExportMenu opener={openExport} example={name} layout={layout} width={width} height={height} duration={scan?.duration ?? null} hasAudio={Boolean(selected.audio)} disabled={transportDisabled} look={() => ({ tune: appliedCss.current, at: position.current })} onStill={() => setPlaying(false)} />
       </div>
     </header>
     {view === 'dim' && <div className="ed-shade" onClick={() => setView(null)} />}
@@ -682,10 +750,11 @@ function Viewer() {
           ? <button type="button" className="ed-size" onClick={() => changeLayout(nextWidth[0])} title={`Switch to ${nextWidth[0]}, ${nextWidth[1]} wide`}>{size}</button>
           : <p className="ed-size">{size}</p>}
         <div className="ed-tools" role="toolbar" aria-label="View">
+          <button type="button" className="btn ed-flat" disabled={transportDisabled} onClick={() => { setView(null); openExport.current?.(true) }} title="Export this frame as a PNG" aria-label="Export this frame"><CameraIcon /></button>
           <button type="button" className="btn ed-flat" aria-pressed={grid} onClick={toggleGrid} title={grid ? 'Hide grid (G)' : 'Show grid (G)'} aria-label="Grid"><GridIcon /></button>
           <button type="button" className="btn ed-flat" aria-pressed={view === 'dim'} onClick={() => toggleView('dim')} title="Darken everything else (D)" aria-label="Darken everything else"><DimIcon /></button>
           <button type="button" className="btn ed-flat" onClick={() => toggleView('big')} title="Fill the window (F)" aria-label="Fill the window"><ExpandIcon /></button>
-          <MoreMenu still={still} onStill={() => { motionOverride.current = true; setStill(value => !value) }} />
+          <MoreMenu still={still} onStill={toggleStill} />
         </div>
       </div>
       <div className="ed-rail" aria-orientation="vertical" role="toolbar" aria-label="Tools">
@@ -702,7 +771,7 @@ function Viewer() {
         <div className="ed-frame" style={{ width, height, transform: `scale(${scale})` }}>
           {slots.map(slot => {
             const isLive = slot.id === liveId.current
-            return <iframe key={`${slot.id}-${slot.gen}`} data-slot={slot.id} ref={el => { if (el) frames.current.set(slot.id, el); else frames.current.delete(slot.id) }} className={isLive ? undefined : 'ed-parked'} title={isLive ? selected.title : `${selected.title} (parked)`} aria-hidden={isLive ? undefined : true} tabIndex={isLive ? undefined : -1} src={slot.src} style={{ height }} onLoad={() => { if (slot.id === liveId.current) send({ playing: playing && !still, speed, visible: visible.current }) }} />
+            return <iframe key={`${slot.id}-${slot.gen}`} data-slot={slot.id} ref={el => { if (el) frames.current.set(slot.id, el); else frames.current.delete(slot.id) }} className={isLive ? undefined : 'ed-parked'} title={isLive ? selected.title : `${selected.title} (parked)`} aria-hidden={isLive ? undefined : true} tabIndex={isLive ? undefined : -1} src={slot.src} style={{ height }} onLoad={event => { event.currentTarget.contentWindow?.addEventListener('keydown', pressed => { if (opensOmnibar(pressed)) { pressed.preventDefault(); omnibar() } else if (sendsNotes(pressed)) { pressed.preventDefault(); void sendNotes().catch(() => {}) } }); if (slot.id === liveId.current) send({ playing: playing && !still, speed, visible: visible.current }) }} />
           })}
           <Cover api={cover} example={name} layout={layout} proxy={stills} backdrop={stageGround} />
           {!scan && scanRevision !== null && !still && !staticScene && <iframe key={`scan-${name}-${revision}-${layout}-${scanRevision}`} ref={scanFrame} className="ed-scan" title="Timeline scan" aria-hidden="true" tabIndex={-1} src={scanSource} style={{ height }} />}
@@ -732,6 +801,7 @@ function Viewer() {
       {transport}
       <Timeline key={name} titleOf={titleOf} onOpenClip={openClip} scan={scan} audio={audio} peaks={peaks} notes={placed} reported={reported} playing={playing && ready && !still} speed={speed} disabled={transportDisabled} focusId={focusId} proxyEnd={proxyEnd} lock={lock ? { ...lock, onUnlock: () => setUnlockedFor(lockId) } : null} onSeek={seek} onScrub={ms => { if (ms !== null) cover.current?.show(ms) }} onFocusNote={setFocusId} />
     </footer>
+    {searching && <Omnibar commands={commands()} typed={timeCommand} onClose={() => setSearching(false)} />}
   </main>
 }
 export function mount() { createRoot(document.getElementById('root')!).render(<Viewer />) }

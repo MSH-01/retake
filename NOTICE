@@ -27,5 +27,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The interface icons in app/icons.tsx are from Nucleo (https://nucleoapp.com) and
-stay under Nucleo's own license. The Claude and OpenAI marks belong to their owners.
+The interface icons in app/icons.tsx are Copyright © Nucleo (https://nucleoapp.com).
+They are not covered by the Apache License: they stay under Nucleo's own license
+(https://nucleoapp.com/license), may be used only within Retake, and may not be
+redistributed on their own. If you reuse parts of Retake in another product,
+replace them or get your own Nucleo license.
+
+The Claude and OpenAI marks in the same file belong to their owners.

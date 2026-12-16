@@ -1,6 +1,6 @@
 # Context
 
-- `bin/retake.mjs`: the CLI (`retake`, `retake mcp`, `retake init`). Starts Vite with `app/` as root and the project's scenes, aliases and React. `retake mcp` outside a retake project starts with one tool that says so, so it can be registered at user scope.
+- `bin/retake.mjs`: the CLI. Any command it doesn't know itself is looked up among the agent's tools, with flags as their options. Starts Vite with `app/` as root and the project's scenes, aliases and React. `retake mcp` outside a retake project offers only `guide`, and adds the other tools when a config appears, so it can be registered at user scope.
 - `server/config.mjs`: finds `retake.config.json` by walking up from the working folder, and finds Chrome.
 - `server/store.mjs`: notes in `.retake/notes/<scene>.json`, shared by the dev server and the MCP server, which are separate processes.
 - `server/plugin.mjs`: the dev-server plugin. The notes API, the timeline cache, stills, and an SSE stream that tells the studio when the notes file changes.
@@ -12,13 +12,17 @@
 - `app/dials.tsx`: the Tune tab: the picked element's dials (sliders, the curve editor, Play) and the tray of changes waiting to be sent.
 - `server/history.mjs`: versions of the scene's source in `.retake/history` (an index plus content-addressed blobs). Records after edits settle, names a version after the note being worked on, and checks a version out by writing its files back.
 - `server/source.mjs`: a Babel pass that stamps `data-retake-source="file:line:col"` on the project's own JSX elements.
-- `server/mcp.mjs`: the MCP tools, and the instructions every connected agent gets: work in batches, resolve notes, don't write in threads.
+- `server/mcp.mjs`: the agent's tools, served over MCP and run from the shell, and the instructions every connected agent gets: work in batches, resolve notes, don't write in threads.
+- `server/studio.mjs`: how those tools reach the running studio, for frames and exports.
+- `skills/retake/SKILL.md`: what agents are told about making videos. The README links to it, and `retake guide` and the `guide` tool print it, so it is the one place to change.
+- `starter/`: the scene `retake init` writes.
+- `test/smoke.mjs`: packs Retake, installs it and makes a video in an empty folder.
 - `app/runtime.tsx`: runs one scene in an iframe on the virtual clock (`app/clock.ts`) and answers the studio's `retake:control` messages with `retake:status`.
 - `app/sequence.tsx`: plays a composition's clips in turn inside one runtime. It renders only the current clip, and decides when to cut. Looking for a clip's end and running up to its `in` use clock time that `skip` takes back out of the composition's position.
 - `app/inspect.ts`: comment mode's element capture: selector, React component chain, source, box, styles and running animations.
 - `app/soundtrack.tsx`: a scene's soundtrack: plays it in step with the reported position, decodes its peaks, and draws the waveform and beat grid lane on the timeline. The server streams the file from `/__retake/audio` with range requests.
 - `app/viewer.tsx`, `app/studio.tsx`, `app/editor.css`: the studio UI.
-- `src/index.ts`: `mark`, `loop`, `end`, the API scenes import as `retake`.
+- `src/index.js`: `mark`, `loop`, `end`, the API scenes import as `retake-studio`. The studio also resolves `retake` and `cue`, its old names.
 - `examples/title`: CSS animations only, ending when it goes quiet. `dinner` in `retake.config.json` is a composition of it and `split`.
 - `examples/split`: plain React with CSS transitions, timers, requestAnimationFrame, `mark()` and `loop()`.
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { loop, mark } from 'retake'
+import { loop, mark } from 'retake-studio'
 import '@fontsource-variable/geist'
 import './split.css'
 

@@ -231,6 +231,7 @@ export async function boot(params: URLSearchParams) {
     driver.sync()
     await playback.place()
   }
+  const length = () => (loopStarts.length >= 2 ? loopStarts[1] - loopStarts[0] : ended ? endsAt : null)
   const started = () => !stageshow || loop >= 1 || clock.frame > 120
   let goal = 0
   const seekTo = async (target: number) => {
@@ -240,7 +241,7 @@ export async function boot(params: URLSearchParams) {
     try {
       for (let guard = 0; guard < 60 * 60 * 5 && !failed; guard++) {
         if (started() && position() >= goal) break
-        if (sequence && loop > pass) break
+        if (loop > pass && (sequence || (params.has('frame') && pass > 0))) break
         if (ended && endsAt !== null && position() >= endsAt) break
         await waitTurn()
         await time.step(1)
@@ -255,6 +256,8 @@ export async function boot(params: URLSearchParams) {
       playback.set({ playing: true })
     }
     driver.sync()
+    // For `retake frame`, which takes the last frame when asked for a time past the end
+    if (length() !== null) document.documentElement.dataset.length = String(length())
     document.documentElement.dataset.seeked = String(Math.round(goal))
     send({ seeked: goal })
   }
@@ -403,14 +406,14 @@ export async function boot(params: URLSearchParams) {
       await hold()
       Object.assign(window, {
         __studio: {
-          state: () => ({ position: position(), loop, ended, frame: clock.frame }),
+          state: () => ({ position: position(), loop, ended, frame: clock.frame, length: length() }),
           step: async (frames: number) => {
             for (let i = 0; i < frames && !failed && !ended; i++) {
               await time.step(1)
               watchQuiet()
             }
             if (failed) throw new Error(failure)
-            return { position: position(), loop, ended }
+            return { position: position(), loop, ended, length: length() }
           },
         },
       })

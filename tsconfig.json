@@ -9,7 +9,7 @@
     "noEmit": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": [],
-    "paths": { "retake": ["./src/index.ts"] }
+    "paths": { "retake-studio": ["./src/index.d.ts"] }
   },
-  "include": ["app", "src", "examples"]
+  "include": ["app", "src", "examples", "starter"]
 }
