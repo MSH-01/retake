@@ -1,0 +1,346 @@
+.sp {
+  --brand: #fb8b24;
+  --hairline: oklch(0.86 0.012 75);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+  --spring: linear(0, 0.033, 0.112, 0.218, 0.333, 0.448, 0.556, 0.652, 0.735, 0.805, 0.861, 0.906, 0.941, 0.967, 0.986, 0.999, 1.007, 1.012, 1.014, 1.015, 1.015, 1.014, 1.012, 1.01, 1.008, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1.001, 1.001, 1, 1, 1, 1, 1, 1, 1, 1);
+  --raised: inset 0 0 0 1px rgb(0 0 0 / 0.12), inset 0 2px 0 rgb(255 255 255 / 0.22), 0 1px 2px rgb(0 0 0 / 0.12);
+  position: relative;
+  display: grid;
+  place-items: start center;
+  height: 540px;
+  overflow: hidden;
+  padding: 44px 16px 24px;
+  background: #f7f6f3;
+  color: #000;
+  font: 14px/1.4 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.sp-card {
+  width: min(328px, 100%);
+  padding: 16px 16px 14px;
+  border: 0.5px solid rgb(0 0 0 / 0.1);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 16px 40px -14px rgb(0 0 0 / 0.22);
+  opacity: 0;
+  transform: translateY(8px) scale(0.97);
+  transition: opacity 240ms var(--ease-out), transform 320ms var(--ease-out);
+}
+
+.sp-card[data-show] {
+  opacity: 1;
+  transform: none;
+}
+
+.sp-card[data-leaving] {
+  opacity: 0;
+  transform: scale(0.98);
+  transition: opacity 180ms ease-in, transform 200ms ease-in;
+}
+
+.sp-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 0.5px solid var(--hairline);
+}
+
+.sp-logo {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(to bottom, color-mix(in oklch, #c2452a, white 14%), #c2452a);
+  color: #fff;
+  font: 500 17px Georgia, 'Times New Roman', serif;
+  box-shadow: var(--raised);
+}
+
+.sp-head-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.sp-head-text strong {
+  font-weight: 500;
+}
+
+.sp-head-text span {
+  color: rgb(0 0 0 / 0.45);
+  font-size: 12px;
+}
+
+.sp-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 0;
+  list-style: none;
+  color: rgb(0 0 0 / 0.75);
+}
+
+.sp-items li {
+  display: flex;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 200ms var(--ease-out), transform 260ms var(--ease-out);
+}
+
+.sp-card[data-show] .sp-items li {
+  opacity: 1;
+  transform: none;
+  transition-delay: calc(160ms + var(--i) * 60ms);
+}
+
+.sp-qty {
+  width: 20px;
+  color: rgb(0 0 0 / 0.4);
+}
+
+.sp-name {
+  flex: 1;
+}
+
+.sp-qty,
+.sp-price,
+.sp-money {
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--hairline);
+  font-weight: 500;
+}
+
+.sp-total .sp-money {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sp-people {
+  margin-top: 4px;
+}
+
+.sp-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin: 0 -4px -4px;
+  transition: grid-template-rows 520ms var(--ease-move);
+  transition-delay: 0ms;
+}
+
+.sp-people[data-show] .sp-slot {
+  grid-template-rows: 1fr;
+  transition-delay: calc(var(--i) * 120ms);
+}
+
+.sp-clip {
+  display: grid;
+  align-content: end;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 4px 4px;
+}
+
+.sp-person {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0 0;
+  opacity: 0;
+  transition: opacity 360ms var(--ease-move);
+  transition-delay: 0ms;
+}
+
+.sp-people[data-show] .sp-person {
+  opacity: 1;
+  transition-delay: calc(80ms + var(--i) * 120ms);
+}
+
+.sp-avatar {
+  position: relative;
+  display: inline-flex;
+}
+
+.sp-face {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12), inset 0 1.5px 0 rgb(255 255 255 / 0.22);
+}
+
+.sp-tick {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 2px #fff;
+  transform: scale(0.4);
+  opacity: 0;
+  transition: transform 360ms var(--spring), opacity 120ms ease;
+}
+
+.sp-tick svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sp-person[data-paid] .sp-tick {
+  transform: scale(1);
+  opacity: 1;
+}
+
+.sp-person-name {
+  font-weight: 500;
+}
+
+.sp-owes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.25;
+}
+
+.sp-owes .sp-money {
+  font-weight: 600;
+}
+
+.sp-status {
+  color: rgb(0 0 0 / 0.45);
+  font-size: 12px;
+}
+
+.sp-action {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.sp-button {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  height: 44px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: linear-gradient(to bottom, color-mix(in oklch, #171717, white 15%), #171717);
+  color: #fff;
+  font: 500 14px 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  box-shadow: inset 0 0 0 1px #000, inset 0 2px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(0 0 0 / 0.16);
+  transition: width 520ms var(--ease-move), border-radius 520ms var(--ease-move), transform 150ms ease;
+}
+
+.sp-button[data-state='pressed'] {
+  transform: scale(0.98);
+}
+
+.sp-button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(to bottom, color-mix(in oklch, #16a34a, white 14%), #16a34a);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18), inset 0 2px 0 rgb(255 255 255 / 0.22);
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+}
+
+.sp-button[data-state='done'] {
+  width: 44px;
+  border-radius: 22px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.16);
+}
+
+.sp-button[data-state='done']::after {
+  opacity: 1;
+}
+
+.sp-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: rgb(255 255 255 / 0.12);
+}
+
+.sp-button[data-state='sending'] .sp-fill {
+  width: 100%;
+  transition: width 900ms cubic-bezier(0.4, 0, 0.6, 1);
+}
+
+.sp-label {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 150ms ease, transform 200ms var(--ease-out);
+}
+
+.sp-label[data-on] {
+  opacity: 1;
+  transform: none;
+}
+
+.sp-check {
+  grid-area: 1 / 1;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  position: relative;
+  z-index: 1;
+  stroke: #fff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+}
+
+.sp-button[data-state='done'] .sp-check {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 360ms var(--ease-out) 240ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-card,
+  .sp-items li,
+  .sp-slot,
+  .sp-person,
+  .sp-tick,
+  .sp-button,
+  .sp-fill,
+  .sp-label,
+  .sp-check {
+    transition: none;
+    animation: none;
+  }
+}

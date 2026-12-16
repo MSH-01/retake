@@ -1,0 +1,21 @@
+{
+  "scenes": {
+    "dinner": {
+      "title": "Dinner",
+      "description": "A composition: the title, then the bill.",
+      "clips": [{ "scene": "title", "out": 2 }, "split"]
+    },
+    "title": {
+      "entry": "examples/title/Title.tsx",
+      "title": "Title",
+      "description": "CSS animations only. It has no loop(), so it ends when nothing is moving.",
+      "widths": { "desktop": 520, "phone": 358 }
+    },
+    "split": {
+      "entry": "examples/split/Split.tsx",
+      "title": "Split the bill",
+      "description": "A plain React component: CSS transitions, setTimeout and requestAnimationFrame, with mark() and loop().",
+      "widths": { "desktop": 520, "phone": 358 }
+    }
+  }
+}

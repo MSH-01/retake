@@ -1,0 +1,6 @@
+.ti-stage { display: grid; place-content: center; gap: 8px; height: 540px; padding: 24px; background: #f7f5f1; color: #1c1a17; font-family: 'Geist Variable', sans-serif; text-align: center; }
+.ti-stage h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: -.03em; text-wrap: balance; }
+.ti-stage p { margin: 0; color: #7b756c; font-size: 16px; }
+.ti-line { animation: ti-in 700ms cubic-bezier(.2, .8, .2, 1) both; }
+.ti-line + .ti-line { animation-delay: 500ms; }
+@keyframes ti-in { from { opacity: 0; transform: translateY(12px); } }

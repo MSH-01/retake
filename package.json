@@ -1,0 +1,70 @@
+{
+  "name": "retake",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Video editing studio for you and your agent",
+  "keywords": [
+    "video",
+    "video-editor",
+    "animation",
+    "motion",
+    "review",
+    "react",
+    "vite",
+    "mcp",
+    "claude",
+    "agent",
+    "timeline"
+  ],
+  "homepage": "https://github.com/MSH-01/retake#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MSH-01/retake.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MSH-01/retake/issues"
+  },
+  "author": "Mohammed Hussain",
+  "license": "Apache-2.0",
+  "bin": {
+    "retake": "bin/retake.mjs",
+    "cue": "bin/retake.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "app",
+    "bin",
+    "server",
+    "src",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "node bin/retake.mjs",
+    "mcp": "node bin/retake.mjs mcp",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "playwright-core": "~1.57.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "vite": "^6.4.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.6.3"
+  }
+}
