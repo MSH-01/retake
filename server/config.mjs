@@ -145,6 +145,10 @@ export const cacheDir = (root) => join(root, 'node_modules', '.cache', 'retake')
 const INSTALLED = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  // Built on Chromium and kept up to date, so they draw WebGL much faster than an old headless shell
+  '/Applications/Helium.app/Contents/MacOS/Helium',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
@@ -185,4 +189,15 @@ function playwrightBrowsers() {
 
 export function findChrome() {
   return [...INSTALLED, ...playwrightBrowsers()].find((path) => existsSync(path))
+}
+
+// Headless Chrome draws WebGL on the CPU unless told otherwise, which is tens of times slower and takes every core.
+// 2D canvases are the other way round: they draw faster there without the GPU. Scenes run on their own clock, so
+// nothing needs to wait for a display either.
+const ANGLE = { darwin: 'metal', win32: 'd3d11' }[process.platform]
+const CHROME_ARGS = [...(ANGLE && process.env.RETAKE_GPU !== '0' ? [`--use-angle=${ANGLE}`] : []), '--disable-accelerated-2d-canvas', '--disable-gpu-vsync', '--disable-frame-rate-limit']
+
+export async function launchChrome(executablePath) {
+  const { chromium } = await import('playwright-core')
+  return chromium.launch({ executablePath, args: CHROME_ARGS })
 }

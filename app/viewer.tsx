@@ -3,10 +3,10 @@ import { createRoot } from 'react-dom/client'
 import { scenes } from 'virtual:retake/scenes'
 import { TunePanel, type Picked } from './dials'
 import { describeTunes, groupsOf, rulesFor, untuned, type Group, type Tune, type Tuned } from './tune'
-import { AgentBar, Cover, ExportMenu, FRAME, NotesPanel, Timeline, Versions, beatAt, clipAt, closed, createNote, loadNotes, loadProxy, loadScan, patchNote, startAgent, saveScan, seconds, removeNote, subscribeStudio, timeOf, workable, type CoverApi, type Layout, type Note, type Placed, type Proxy, type Reported, type Scan } from './studio'
+import { AgentBar, Cover, ExportMenu, FRAME, NotesPanel, Timeline, Versions, beatAt, clipAt, closed, createNote, loadNotes, loadProxy, loadScan, patchNote, readScan, startAgent, saveScan, seconds, removeNote, subscribeStudio, timeOf, workable, type CoverApi, type Layout, type Note, type Placed, type Proxy, type Reported, type Scan } from './studio'
 import { elementAt, inspect, labelOf, motionOf, startPicking, stopPicking, type Box, type Target } from './inspect'
 import { usePeaks, useSoundtrack } from './soundtrack'
-import { CameraIcon, ChevronLeftIcon, ChevronRightIcon, CommentIcon, DimIcon, ExpandIcon, GridIcon, NoteIcon, PauseIcon, PlayIcon, ReduceIcon, SoundOffIcon, SoundOnIcon, TuneIcon } from './icons'
+import { CameraIcon, ChevronLeftIcon, ChevronRightIcon, CommentIcon, DimIcon, ExpandIcon, GridIcon, NoteIcon, LoopIcon, PauseIcon, PlayIcon, ReduceIcon, SoundOffIcon, SoundOnIcon, TuneIcon } from './icons'
 import '@fontsource-variable/geist-mono'
 import './editor.css'
 import { MoreMenu, SceneMenu } from './menus'
@@ -46,6 +46,14 @@ function readTunes(key: string): { tunes: Record<string, Tune>; picked: Picked |
 }
 const PARK_EVERY = 3000
 const MAX_PARKED = 12
+// How long a scene's timeline may take to read in this tab before the server takes over
+const SCAN_BUDGET = 1500
+const MAX_PARKED_WEBGL = 3
+// Below this many frames a second the recorded stills, at 30, look better than the scene itself
+const SLOW_FPS = 24
+const SLOW_AFTER = 800
+// How far the stills must reach past the playhead before playing from them while they are still rendering
+const STILLS_LEAD = 4000
 const IDLE_MS = 1500
 const WORST_GAP = 4500
 const RELOAD_COST = 1500
@@ -84,8 +92,11 @@ function Viewer() {
   autoplayRef.current = autoplay
   const [playing, setPlaying] = useState(autoplay)
   const [speed, setSpeed] = useState(1)
+  // Plays the scene round again at its end, or stops there, whichever way the scene itself is written
+  const [repeat, setRepeat] = useState(() => { try { return localStorage.getItem('retake:loop') !== '0' } catch { return true } })
+  const repeatRef = useRef(repeat)
+  repeatRef.current = repeat
   const [muted, setMuted] = useState(() => { try { return localStorage.getItem('retake:muted') === '1' } catch { return false } })
-  const [revision, replay] = useState(0)
   const [height, setHeight] = useState(460)
   const [ready, setReady] = useState(false)
   const [staticScene, setStaticScene] = useState(false)
@@ -96,6 +107,8 @@ function Viewer() {
   const [scan, setScan] = useState<Scan | null>(null)
   const [scanRevision, setScanRevision] = useState<number | null>(null)
   const [scanEpoch, setScanEpoch] = useState(0)
+  // Reads the timeline here however long it takes, when the server can't
+  const [patient, setPatient] = useState(false)
   const [notes, setNotes] = useState<Note[]>([])
   const [notesFor, setNotesFor] = useState<string | null>(null)
   const [focusId, setFocusId] = useState<string | null>(null)
@@ -121,9 +134,15 @@ function Viewer() {
   const looping = useRef(false)
   const [tool, setTool] = useState<'comment' | 'tune'>('comment')
   const stills = still ? null : proxy
+  // Scenes too heavy to play live here. They play from the recorded stills instead, once there are some.
+  const [slow, setSlow] = useState<Record<string, boolean>>({})
+  const pace = useRef<{ slot: number; at: number; frame: number; last: number } | null>(null)
+  const [webgl, setWebgl] = useState(false)
+  // While the stills are on screen the live scene is left where it was, at `liveAt`, and only catches up when needed
+  const behind = useRef(false)
+  const liveAt = useRef(0)
   const cover = useRef<CoverApi | null>(null)
   const [stageGround, setStageGround] = useState<string | null>(null)
-  const replayAtEnd = useRef(false)
   const frames = useRef(new Map<number, HTMLIFrameElement>())
   const canvasBox = useRef<HTMLDivElement>(null)
   const nextSlot = useRef(1)
@@ -132,6 +151,7 @@ function Viewer() {
   const visible = useRef(false)
   const transportDisabled = !ready || still || staticScene
   const extra = ''
+  const scanned = useRef('')
   const base = `?embed=${name}&layout=${layout}&still=${still ? 1 : 0}`
   const landing = useRef<{ at: number; place?: Place } | null>(null)
   const placeAt = (ms: number) => {
@@ -141,8 +161,26 @@ function Viewer() {
   const jump = (ms: number, place = placeAt(ms)) => `${base}&seek=${Math.round(ms)}${place ? `&clip=${place.index}&from=${place.at}&tall=${place.tall}` : ''}`
   const [slots, setSlots] = useState<Slot[]>(() => [{ id: 0, gen: 0, src: base, at: null, ready: false }])
   const [seeks, setSeeks] = useState(0)
-  const scanSource = `?embed=${name}&layout=${layout}&still=0&scan=1`
+  const scanSource = `?embed=${name}&layout=${layout}&still=0&scan=1${patient ? '' : `&budget=${SCAN_BUDGET}`}`
   const proxyEnd = stills && stills.count > 0 ? (stills.status === 'ready' ? scan?.duration ?? stills.start + (stills.count * 1000) / stills.fps : stills.start + (stills.count * 1000) / stills.fps) : null
+  const heavy = Boolean(slow[`${name}:${layout}`])
+  const covered = (ms: number, lead = 0) => Boolean(stills && stills.count > 0 && (stills.status === 'ready' || (proxyEnd ?? 0) - ms > lead))
+  const [picking, setPicking] = useState(false)
+  const groups = useMemo(() => (picked ? groupsOf(picked.target) : []), [picked])
+  const activeGroup = groups.find(group => group.key === activeKey) ?? groups[0] ?? null
+  const lockId = picked && activeGroup ? `${picked.at}|${activeGroup.key}` : null
+  const lockValue = activeGroup ? tunes[activeGroup.key]?.value ?? untuned(activeGroup) : null
+  const lock = tab === 'tune' && picked && activeGroup && lockValue && scan?.duration && lockId !== unlockedFor && !still && !staticScene
+    ? (() => {
+        const start = Math.max(0, Math.round(picked.at - (activeGroup.progress ?? 0) * activeGroup.duration - activeGroup.delay - LEAD_IN))
+        const end = Math.min(scan.duration - FRAME, start + LEAD_IN + lockValue.delay + lockValue.duration + HOLD)
+        return { start, end, label: activeGroup.label }
+      })()
+    : null
+  // Shown from the stills, playing or not. The lead only matters on the way in.
+  const filmed = heavy && !staticScene && !lock && !picking && Boolean(scan?.duration) && covered(reported.position, behind.current ? 0 : STILLS_LEAD)
+  const stillsRef = useRef(stills)
+  stillsRef.current = stills
   const here = notes.filter(note => note.layout === layout)
   const placed: Placed[] = here.flatMap((note): Placed[] => {
     if (!comp) return [{ ...note, time: timeOf(note, scan) }]
@@ -169,11 +207,29 @@ function Viewer() {
   const warming = (data: object, all = false) => {
     for (const slot of slots) if (slot.id !== liveId.current && slot.id !== swap.current && slot.id !== loopSlot.current && (all || !slot.ready)) frames.current.get(slot.id)?.contentWindow?.postMessage({ type: 'retake:control', ...data }, location.origin)
   }
-  const seek = (ms: number) => {
+  const leaveLive = () => {
+    if (behind.current) return
+    behind.current = true
+    liveAt.current = position.current
+    inFlight.current = false
+    send({ playing: false })
+    send({ yield: true })
+  }
+  const seek = (ms: number, live = false) => {
     const end = scan?.duration ?? Infinity
     const locked = lockRef.current
     const target = Math.max(0, Math.min(locked ? Math.min(Math.max(ms, locked.start), locked.end) : ms, end - FRAME))
-    const current = position.current
+    if (!live && filmed && covered(target)) {
+      leaveLive()
+      setPlaying(false)
+      setEnded(false)
+      cover.current?.show(target)
+      report(target)
+      return
+    }
+    const current = behind.current ? liveAt.current : position.current
+    if (behind.current) send({ yield: false })
+    behind.current = false
     if (swap.current !== null) {
       const pending = swap.current
       swap.current = null
@@ -269,7 +325,11 @@ function Viewer() {
     for (const frame of [...frames.current.values(), scanFrame.current]) frame?.contentWindow?.postMessage({ type: 'retake:control', ...data }, location.origin)
   }
   const togglePlay = () => {
-    if (ended && !playing) { replayAtEnd.current = true; setEnded(false); replay(n => n + 1); return }
+    if (ended && !playing) {
+      if (filmed) { leaveLive(); setEnded(false); report(0); setPlaying(true) }
+      else { seek(0); setTimeout(() => setPlaying(true), 60) }
+      return
+    }
     setPlaying(p => !p)
   }
   const send = (data: object) => frames.current.get(liveId.current)?.contentWindow?.postMessage({ type: 'retake:control', ...data }, location.origin)
@@ -284,14 +344,21 @@ function Viewer() {
       if (event.origin !== location.origin || event.data?.type !== 'retake:status') return
       if (event.source === scanFrame.current?.contentWindow) {
         if (event.data.error && comp) { setError(String(event.data.error)); setPlaying(false) }
+        if (event.data.overBudget) {
+          const revision = scanRevision
+          setScanRevision(null)
+          void readScan(name, layout).catch(() => false).then(reading => { if (!reading && nameRef.current === name) { setPatient(true); setScanRevision(revision) } })
+        }
         if (event.data.scan) {
           setScan(event.data.scan)
+          setScanRevision(null)
           if (scanRevision !== null && event.data.scan.duration) void saveScan(name, layout, extra, scanRevision, event.data.scan)
         }
         return
       }
       const slot = slots.find(s => frames.current.get(s.id)?.contentWindow === event.source)
       if (!slot) return
+      if (event.data.slow) setSlow(list => ({ ...list, [`${name}:${layout}`]: true }))
       if (slot.id !== liveId.current) {
         if (event.data.error) setSlots(list => list.filter(s => s.id !== slot.id))
         else if (Number.isFinite(event.data.seeked) && swap.current === slot.id) {
@@ -307,18 +374,81 @@ function Viewer() {
         else if (slot.ready && Number.isFinite(event.data.position) && event.data.position !== slot.at) setSlots(list => list.map(s => s.id === slot.id && s.gen === slot.gen ? { ...s, at: event.data.position } : s))
         return
       }
-      if (Number.isFinite(event.data.seeked)) { inFlight.current = false; cover.current?.hide(); warming({ yield: playingRef.current }, true) }
-      if (Number.isFinite(event.data.position) && !inFlight.current) report(event.data.position)
-      if (event.data.ended && !inFlight.current) { setEnded(true); setPlaying(false) }
+      if (Number.isFinite(event.data.seeked)) { inFlight.current = false; if (!behind.current) cover.current?.hide(); warming({ yield: playingRef.current }, true) }
+      if (event.data.webgl) setWebgl(true)
+      if (Number.isFinite(event.data.frame) && playing && scan && scanRevision === null && !inFlight.current && !behind.current) {
+        const now = performance.now()
+        const from = pace.current
+        if (!from || from.slot !== slot.id || now - from.last > 1500 || event.data.frame < from.frame) pace.current = { slot: slot.id, at: now, frame: event.data.frame, last: now }
+        else if (now - from.at >= SLOW_AFTER) {
+          if (((event.data.frame - from.frame) * 1000) / (now - from.at) < SLOW_FPS) setSlow(list => ({ ...list, [`${name}:${layout}`]: true }))
+          pace.current = { slot: slot.id, at: now, frame: event.data.frame, last: now }
+        } else from.last = now
+      } else pace.current = null
+      if (Number.isFinite(event.data.position) && !inFlight.current && !behind.current) report(event.data.position)
+      if (event.data.ended && !inFlight.current && !behind.current) {
+        setEnded(true)
+        setPlaying(false)
+        if (repeatRef.current && playing && scan?.duration) { seek(0); setTimeout(() => setPlaying(true), 60) }
+      }
+      // A scene that loops by itself has just gone round: with looping off, stop on its last frame
+      if (event.data.loopStarted > 1 && playing && !repeatRef.current && !inFlight.current && !behind.current && !lockRef.current && scan?.duration) {
+        seek(scan.duration - FRAME)
+        setEnded(true)
+      }
       if (typeof event.data.staticScene === 'boolean') setStaticScene(event.data.staticScene)
       if (Number.isFinite(event.data.height)) setHeight(Math.max(1, event.data.height))
       if (event.data.error) { setError(String(event.data.error)); setReady(false); setPlaying(false) }
-      else if (event.data.ready) { if (typeof event.data.sceneGround === 'string') setStageGround(event.data.sceneGround); setEnded(false); setReady(true); if (replayAtEnd.current) { replayAtEnd.current = false; setPlaying(true) } send({ playing: playing && !still, speed, visible: visible.current }) }
+      else if (event.data.ready) { if (typeof event.data.sceneGround === 'string') setStageGround(event.data.sceneGround); setEnded(false); setReady(true); send({ playing: playing && !still && !filmed, speed, visible: visible.current }) }
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [playing, speed, still, slots, scanRevision, name, layout, extra])
-  useEffect(() => { send({ playing: playing && !still, speed }); if (playing && !inFlight.current) cover.current?.hide(); if (!inFlight.current) warming({ yield: playing }, true) }, [playing, speed, still])
+  }, [playing, speed, still, slots, scan, scanRevision, name, layout, extra, filmed])
+  useEffect(() => { send({ playing: playing && !still && !filmed, speed }); if (playing && !inFlight.current && !filmed) cover.current?.hide(); if (!inFlight.current) warming({ yield: playing }, true) }, [playing, speed, still, filmed])
+  // Plays from the stills
+  useEffect(() => {
+    if (!filmed || !playing) return
+    leaveLive()
+    let from = position.current
+    let since = performance.now()
+    let told = since
+    let frame = requestAnimationFrame(function tick() {
+      const now = performance.now()
+      const end = scan!.duration!
+      let ms = from + (now - since) * speed
+      if (ms >= end) {
+        if (!repeatRef.current) {
+          cover.current?.show(end - FRAME)
+          report(end - FRAME)
+          setPlaying(false)
+          setEnded(true)
+          return
+        }
+        ms %= end
+        from = ms
+        since = now
+        told = 0
+      }
+      cover.current?.show(ms, true)
+      position.current = ms
+      if (now - told > 150) { report(ms); told = now }
+      frame = requestAnimationFrame(tick)
+    })
+    report(from)
+    return () => { cancelAnimationFrame(frame); if (behind.current) report(position.current) }
+  }, [filmed, playing, speed, scan])
+  // Found to be heavy while still catching up: the stills have the frame already, so stop there
+  useEffect(() => {
+    if (!filmed || playing || behind.current || !inFlight.current) return
+    leaveLive()
+    cover.current?.show(position.current)
+  }, [filmed])
+  // Back to the live scene: to pick an element, or when the stills run out or no longer match it
+  useEffect(() => {
+    if (filmed || !behind.current) return
+    seek(position.current, true)
+    if (playing) setTimeout(() => setPlaying(true), 60)
+  }, [filmed])
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => {
       visible.current = entry.isIntersecting
@@ -332,9 +462,10 @@ function Viewer() {
     const url = new URL(location.href); url.searchParams.set('scene', name); url.searchParams.set('layout', layout)
     for (const [key, value] of Object.entries({ in: parent?.name, clip: parent?.index, from: parent?.from })) value === undefined ? url.searchParams.delete(key) : url.searchParams.set(key, String(value))
     history.replaceState(null, '', url)
-  }, [name, revision, still, layout])
+  }, [name, still, layout])
   useEffect(() => {
     setStageGround(null)
+    setWebgl(false)
   }, [name])
   const firstLayout = useRef(true)
   useEffect(() => {
@@ -344,46 +475,57 @@ function Viewer() {
     landing.current = null
     liveId.current = id
     inFlight.current = land !== null
+    behind.current = false
+    pace.current = null
     cover.current?.hide()
     setReady(false)
     setSlots([{ id, gen: 0, src: land ? jump(land.at, land.place ?? { index: 0, at: 0, tall: 0 }) : base, at: null, ready: false }])
     report(land?.at ?? 0)
-  }, [name, revision, still, layout])
+  }, [name, still, layout])
   useEffect(() => {
     let current = true
-    setScan(null)
+    // After an edit the old timeline stays up until the new one is read
+    const key = `${name}:${layout}:${still}`
+    if (scanned.current !== key) setScan(null)
+    scanned.current = key
     setScanRevision(null)
+    setPatient(false)
     void loadScan(name, layout, extra).then(cached => {
       if (!current || !cached) return
       if (cached.scan) setScan(cached.scan)
-      else setScanRevision(cached.revision)
+      // From before an edit: close enough to show until the new one is read
+      else if (cached.last) setScan(from => from ?? { ...cached.last!, rough: true })
+      if (!cached.scan && !cached.reading) setScanRevision(cached.revision)
     })
     return () => { current = false }
-  }, [name, revision, still, layout, scanEpoch])
+  }, [name, still, layout, scanEpoch])
   useEffect(() => {
     const duration = scan?.duration
     if (!duration || still || staticScene || !ready || playing || slots.some(s => s.id !== liveId.current && s.id !== loopSlot.current && !s.ready)) return
     const timer = setTimeout(() => {
       if (inFlight.current) return
       const parked = slots.filter(s => s.id !== liveId.current && s.id !== loopSlot.current && s.at !== null).sort((a, b) => a.at! - b.at!)
+      // A heavy scene has its stills to show, and running copies of it would hold up the whole studio
+      const most = heavy ? 1 : webgl ? MAX_PARKED_WEBGL : MAX_PARKED
+      const every = Math.max(PARK_EVERY, duration / most)
       const marks = [-WORST_GAP, ...parked.map(s => s.at!), duration]
       let gap = -1
       for (let i = 1; i < marks.length; i++) if (marks[i] - Math.max(0, marks[i - 1]) > WORST_GAP && (gap < 0 || marks[i] - marks[i - 1] > marks[gap] - marks[gap - 1])) gap = i
-      if (gap > 0 && parked.length < MAX_PARKED) {
+      if (gap > 0 && parked.length < most) {
         const from = Math.max(0, marks[gap - 1])
-        const at = marks[gap - 1] < 0 ? 0 : Math.round(from + Math.min(PARK_EVERY, (marks[gap] - from) / 2))
+        const at = marks[gap - 1] < 0 ? 0 : Math.round(from + Math.min(every, (marks[gap] - from) / 2))
         const id = nextSlot.current++
         setSlots(list => [...list, { id, gen: 0, src: jump(at), at: null, ready: false }])
         return
       }
-      if (parked.length <= MAX_PARKED) return
-      let crowded = 1
+      if (parked.length <= most) return
+      let crowded = parked.length > 2 ? 1 : parked.length - 1
       for (let i = 2; i < parked.length; i++) if (parked[i].at! - parked[i - 1].at! < parked[crowded].at! - parked[crowded - 1].at!) crowded = i
       const drop = parked[crowded].id
       setSlots(list => list.filter(s => s.id !== drop))
     }, slots.length <= 1 ? 0 : IDLE_MS)
     return () => clearTimeout(timer)
-  }, [scan, still, staticScene, ready, slots, seeks, playing])
+  }, [scan, still, staticScene, ready, slots, seeks, playing, heavy, webgl])
   useEffect(() => {
     let current = true
     setNotesFor(null)
@@ -404,13 +546,17 @@ function Viewer() {
     const unsubscribe = subscribeStudio(event => {
       if (!current) return
       if (event.scene && sources.includes(event.scene) && !event.proxy) void refresh()
+      if (event.timeline && event.timeline.scene === name && event.timeline.layout === layout) {
+        if (event.timeline.scan) setScan(event.timeline.scan)
+        else if (event.timeline.error) void loadScan(name, layout, extra).then(cached => { if (current && cached && !cached.reading) { setPatient(true); setScanRevision(cached.revision) } })
+      }
       if (event.proxy && event.proxy.scene === name && event.proxy.layout === layout && event.proxy.revision === proxyWanted.current) setProxy(event.proxy)
-      if (event.proxyStale) { setParent(from => from && { ...from, tall: undefined }); void fetchProxy(); setScanEpoch(n => n + 1); setSlots(list => list.filter(s => s.id === liveId.current)); setTunes(t => Object.values(t).some(tune => tune.kept) ? Object.fromEntries(Object.entries(t).filter(([, tune]) => !tune.kept)) : t) }
+      if (event.proxyStale) { setSlow({}); setParent(from => from && { ...from, tall: undefined }); void fetchProxy(); setScanEpoch(n => n + 1); setSlots(list => list.filter(s => s.id === liveId.current)); setTunes(t => Object.values(t).some(tune => tune.kept) ? Object.fromEntries(Object.entries(t).filter(([, tune]) => !tune.kept)) : t) }
     })
     return () => { current = false; unsubscribe() }
   }, [name, layout])
   useEffect(() => {
-    if (!scan || notesFor !== name) return
+    if (!scan || scan.rough || notesFor !== name) return
     for (const note of notes) {
       if (note.layout !== layout) continue
       const clip = comp ? scan.clips?.find(clip => clip.scene === note.scene && clip.beats.some(beat => beat.name === note.beat)) : null
@@ -467,17 +613,6 @@ function Viewer() {
     seek(Math.max(0, at - (group.progress ?? 0) * group.duration - group.delay - 300))
     setTimeout(() => setPlaying(true), 80)
   }
-  const groups = useMemo(() => (picked ? groupsOf(picked.target) : []), [picked])
-  const activeGroup = groups.find(group => group.key === activeKey) ?? groups[0] ?? null
-  const lockId = picked && activeGroup ? `${picked.at}|${activeGroup.key}` : null
-  const lockValue = activeGroup ? tunes[activeGroup.key]?.value ?? untuned(activeGroup) : null
-  const lock = tab === 'tune' && picked && activeGroup && lockValue && scan?.duration && lockId !== unlockedFor && !still && !staticScene
-    ? (() => {
-        const start = Math.max(0, Math.round(picked.at - (activeGroup.progress ?? 0) * activeGroup.duration - activeGroup.delay - LEAD_IN))
-        const end = Math.min(scan.duration - FRAME, start + LEAD_IN + lockValue.delay + lockValue.duration + HOLD)
-        return { start, end, label: activeGroup.label }
-      })()
-    : null
   lockRef.current = lock
   useEffect(() => {
     if (!lock) return
@@ -520,7 +655,6 @@ function Viewer() {
     setTunes(t => Object.fromEntries(Object.entries(t).map(([key, tune]) => [key, list.some(item => item.group.key === key) ? { ...tune, kept: true } : tune])))
   }
   const discardTunes = () => setTunes(t => Object.fromEntries(Object.entries(t).filter(([, tune]) => tune.kept)))
-  const [picking, setPicking] = useState(false)
   const [hover, setHover] = useState<{ box: Box; label: string; motions: number } | null>(null)
   const motionCache = useRef<{ el: Element | null; count: number }>({ el: null, count: 0 })
   const [area, setArea] = useState({ width: 0, height: 0 })
@@ -657,6 +791,7 @@ function Viewer() {
       else if (event.key.toLowerCase() === 'n' && notesFor === name && !transportDisabled) { event.preventDefault(); void addNote() }
       else if (event.key.toLowerCase() === 'c' && notesFor === name && !transportDisabled) { event.preventDefault(); pickWith('comment') }
       else if (event.key.toLowerCase() === 't' && !transportDisabled) { event.preventDefault(); pickWith('tune') }
+      else if (event.key.toLowerCase() === 'l') { event.preventDefault(); toggleRepeat() }
       else if (event.key.toLowerCase() === 'm' && audio) { event.preventDefault(); toggleMute() }
       else if (event.key === 'Escape' && picking) { event.preventDefault(); setPicking(false) }
       else if (event.key === 'Escape' && parent && !document.querySelector('[aria-haspopup][aria-expanded=true]')) { event.preventDefault(); leaveClip() }
@@ -664,6 +799,7 @@ function Viewer() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  const toggleRepeat = () => setRepeat(on => { try { localStorage.setItem('retake:loop', on ? '0' : '1') } catch {} return !on })
   const toggleMute = () => setMuted(m => { try { localStorage.setItem('retake:muted', m ? '0' : '1') } catch {} return !m })
   const reading = !scan && !still && !staticScene
   const transport = <div className="ed-transport">
@@ -676,6 +812,7 @@ function Viewer() {
     </div>
     <div className="ed-group" role="toolbar" aria-label="Playback options">
       <button type="button" className="ed-speed" data-on={speed !== 1 || undefined} disabled={transportDisabled} onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])} title="Change the playback speed" aria-label={`Playback speed ${speed}×`}>{speed}×</button>
+      <button type="button" className="ed-loop" aria-pressed={repeat} onClick={toggleRepeat} title={repeat ? 'Looping: plays again from the start (L)' : 'Not looping: stops at the end (L)'} aria-label="Loop"><LoopIcon /></button>
       {audio && <button type="button" onClick={toggleMute} title={muted ? 'Unmute the soundtrack (M)' : 'Mute the soundtrack (M)'} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <SoundOffIcon /> : <SoundOnIcon />}</button>}
     </div>
   </div>
@@ -712,6 +849,7 @@ function Viewer() {
       add('Actions', 'export', 'Export video', () => openExport.current?.(), { words: 'render mp4 gif download save' })
       add('Actions', 'still', 'Export this frame', () => openExport.current?.(true), { words: 'still image png screenshot picture download save' })
     }
+    add('Actions', 'loop', repeat ? 'Stop looping' : 'Loop playback', toggleRepeat, { keys: 'L', words: 'repeat replay' })
     if (audio) add('Actions', 'mute', muted ? 'Unmute the soundtrack' : 'Mute the soundtrack', toggleMute, { keys: 'M', words: 'sound audio' })
     if (playable) for (const value of [...SPEEDS].sort((a, b) => a - b)) if (value !== speed) add('Speed', `speed-${value}`, `${value}×`, () => setSpeed(value), { words: 'playback' })
     add('View', 'big', big ? 'Close the large preview' : 'Fill the window', () => toggleView('big'), { keys: 'F', words: 'fullscreen expand' })
@@ -749,6 +887,7 @@ function Viewer() {
     <div className="ed-preview">
       <div className="ed-strip">
         <div className="ed-strip-start">
+        {filmed && playing && <p className="ed-hint" title="This scene is too heavy to run live here, so this is its render, at 30 frames a second">Playing the render</p>}
         {picking && <p className="ed-hint">{tool === 'tune' ? 'Click an element to tune its animations' : 'Click an element to pin a note to it'} · Esc to cancel</p>}
         </div>
         {nextWidth
@@ -779,7 +918,7 @@ function Viewer() {
             return <iframe key={`${slot.id}-${slot.gen}`} data-slot={slot.id} ref={el => { if (el) frames.current.set(slot.id, el); else frames.current.delete(slot.id) }} className={isLive ? undefined : 'ed-parked'} title={isLive ? selected.title : `${selected.title} (parked)`} aria-hidden={isLive ? undefined : true} tabIndex={isLive ? undefined : -1} src={slot.src} style={{ height }} onLoad={event => { event.currentTarget.contentWindow?.addEventListener('keydown', pressed => { if (opensOmnibar(pressed)) { pressed.preventDefault(); omnibar() } else if (sendsNotes(pressed)) { pressed.preventDefault(); void sendNotes().catch(() => {}) } }); if (slot.id === liveId.current) send({ playing: playing && !still, speed, visible: visible.current }) }} />
           })}
           <Cover api={cover} example={name} layout={layout} proxy={stills} backdrop={stageGround} />
-          {!scan && scanRevision !== null && !still && !staticScene && <iframe key={`scan-${name}-${revision}-${layout}-${scanRevision}`} ref={scanFrame} className="ed-scan" title="Timeline scan" aria-hidden="true" tabIndex={-1} src={scanSource} style={{ height }} />}
+          {scanRevision !== null && !still && !staticScene && <iframe key={`scan-${name}-${layout}-${scanRevision}-${patient}`} ref={scanFrame} className="ed-scan" title="Timeline scan" aria-hidden="true" tabIndex={-1} src={scanSource} style={{ height }} />}
           {grid && <Grid width={width} height={height} scale={scale} />}
           <div className="ed-overlay" onPointerMove={picking ? pickMove : undefined} onPointerLeave={() => setHover(null)} onClick={picking ? pickClick : view && !transportDisabled ? togglePlay : undefined}>
             {picking && hover && <div className="ed-hover" style={{ left: hover.box.x, top: hover.box.y, width: hover.box.width, height: hover.box.height }}><span style={{ transform: `scale(${1 / scale})` }}>{hover.label}{tool === 'tune' && <em>{hover.motions ? `${hover.motions} to tune` : 'nothing to tune'}</em>}</span></div>}

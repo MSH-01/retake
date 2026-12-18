@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cacheDir } from './config.mjs'
+import { cacheDir, launchChrome } from './config.mjs'
 
-export const PROXY_FPS = 20
+export const PROXY_FPS = 30
 const MAX_SECONDS = 180
 
 const STEP_TIMEOUT = 15000
@@ -19,6 +19,18 @@ const within = (promise, label) => {
   ])
 }
 
+// Runs in the page
+const isOpaque = async (data) => {
+  const image = new Image()
+  image.src = `data:image/webp;base64,${data}`
+  await image.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 64
+  const context = canvas.getContext('2d')
+  context.drawImage(image, 0, 0, 64, 64)
+  return context.getImageData(0, 0, 64, 64).data.every((value, i) => i % 4 !== 3 || value === 255)
+}
+
 const proxyRootOf = (root) => join(cacheDir(root), 'proxy')
 export const proxyDir = (root, scene, layout, revision) => join(proxyRootOf(root), `${scene}-${layout}-${revision}`)
 
@@ -27,15 +39,15 @@ export function createProxies({ root, chrome, widthOf, onProgress }) {
   const jobs = new Map()
   const tuned = new Map()
   let revision = `r${Date.now().toString(36)}`
+  let front = null
   let browser = null
-  let queue = Promise.resolve()
   void rm(proxyRoot, { recursive: true, force: true }).catch(() => {})
 
+  // Scenes share one browser, held as a promise so two that start together don't each launch one
   const launch = async () => {
-    if (!browser?.isConnected()) {
-      const { chromium } = await import('playwright-core')
-      browser = await chromium.launch({ executablePath: chrome })
-    }
+    const current = browser
+    if (current && (await current.catch(() => null))?.isConnected()) return current
+    if (browser === current) browser = launchChrome(chrome)
     return browser
   }
 
@@ -44,6 +56,7 @@ export function createProxies({ root, chrome, widthOf, onProgress }) {
     count: job.count,
     fps: PROXY_FPS,
     start: job.start,
+    loops: job.loops,
     width: job.width,
     height: job.height,
     revision: job.revision,
@@ -56,9 +69,15 @@ export function createProxies({ root, chrome, widthOf, onProgress }) {
     await mkdir(out, { recursive: true })
     const stale = () => job.base !== revision || job.cancelled
     const key = `${scene}:${layout}:${job.revision}`
+    // Only the scene last asked for renders; another one waits where it is, and carries on after
+    const turn = async () => { while (!stale() && front !== job && front && !front.cancelled && front.base === revision && ['queued', 'building'].includes(front.status)) await sleep(150) }
     let context = null
+    let used = null
     try {
-      context = await within((await launch()).newContext({ viewport: { width: widthOf(scene, layout) ?? 880, height: 1000 }, deviceScaleFactor: 2 }), 'Opening a browser context')
+      await turn()
+      if (stale()) return
+      used = await launch()
+      context = await within(used.newContext({ viewport: { width: widthOf(scene, layout) ?? 880, height: 1000 }, deviceScaleFactor: 2 }), 'Opening a browser context')
       const page = await context.newPage()
       if (job.tune) await page.addInitScript((css) => { window.__retakeTune = css }, job.tune)
       const run = (fn, arg) => within(page.evaluate(fn, arg), 'A demo step')
@@ -77,33 +96,36 @@ export function createProxies({ root, chrome, widthOf, onProgress }) {
       onProgress(scene, layout, describe(job))
       const cdp = await context.newCDPSession(page)
       await within(cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } }), 'Clearing the page background')
+      const shoot = async (format) => (await within(cdp.send('Page.captureScreenshot', { format, quality: 80, optimizeForSpeed: true, clip: { ...box, scale: 1 } }), 'A screenshot')).data
+      // JPEG captures more than twice as fast, but a scene you can see through needs the alpha WebP keeps
+      const format = (await run(isOpaque, await shoot('webp'))) ? 'jpeg' : 'webp'
       const steps = 60 / PROXY_FPS
       while (!stale()) {
-        const { data } = await within(cdp.send('Page.captureScreenshot', { format: 'webp', quality: 78, optimizeForSpeed: true, clip: { ...box, scale: 1 } }), 'A screenshot')
-        await writeFile(join(out, `${job.count}.webp`), Buffer.from(data, 'base64'))
+        await turn()
+        if (stale()) break
+        await writeFile(join(out, String(job.count)), Buffer.from(await shoot(format), 'base64'))
         job.count += 1
         if (job.count % 10 === 0) onProgress(scene, layout, describe(job))
         state = await run((n) => window.__studio.step(n), steps)
         if (state.loop >= 2 || state.ended || job.count >= PROXY_FPS * MAX_SECONDS) break
       }
-      if (!stale()) job.status = 'ready'
+      if (!stale()) {
+        job.loops = state.loop >= 2
+        job.status = 'ready'
+      }
     } catch (error) {
       if (stale()) return
-      const stuck = browser
-      browser = null
-      void stuck?.close().catch(() => {})
+      // Another scene may have replaced the browser already; only drop the one this ran in
+      if (browser && (await browser.catch(() => null)) === used) browser = null
+      void used?.close().catch(() => {})
       if (job.attempts < RETRIES) {
         job.attempts += 1
         job.status = 'queued'
         job.count = 0
         console.warn(`[retake] recording ${scene} (${layout}) stalled, retrying: ${String(error?.message ?? error)}`)
-        queue = queue
-          .then(() => {
-            if (!stale()) return build(url, scene, layout, job)
-            if (jobs.get(key) === job) jobs.delete(key)
-          })
-          .catch(() => {})
-        return
+        await context?.close().catch(() => {})
+        context = null
+        return build(url, scene, layout, job)
       }
       job.status = 'failed'
       job.error = String(error?.message ?? error)
@@ -116,6 +138,7 @@ export function createProxies({ root, chrome, widthOf, onProgress }) {
   }
 
   return {
+    launch,
     get(url, scene, layout, tune = '') {
       const id = tune ? `${revision}t${createHash('sha1').update(tune).digest('hex').slice(0, 12)}` : revision
       const key = `${scene}:${layout}:${id}`
@@ -133,16 +156,12 @@ export function createProxies({ root, chrome, widthOf, onProgress }) {
       }
       let job = jobs.get(key)
       if (!job || job.status === 'failed') {
-        job = { status: 'queued', count: 0, start: 0, width: 0, height: 0, revision: id, base: revision, tune, cancelled: false, error: undefined, attempts: 0 }
+        job = { status: 'queued', count: 0, start: 0, loops: false, width: 0, height: 0, revision: id, base: revision, tune, cancelled: false, error: undefined, attempts: 0 }
         jobs.set(key, job)
-        const current = job
-        queue = queue
-          .then(() => {
-            if (current.base === revision && !current.cancelled) return build(url, scene, layout, current)
-            if (jobs.get(key) === current) jobs.delete(key)
-          })
-          .catch(() => {})
+        front = job
+        void build(url, scene, layout, job).catch(() => {})
       }
+      front = job
       return describe(job)
     },
     invalidate(next) {
@@ -150,7 +169,7 @@ export function createProxies({ root, chrome, widthOf, onProgress }) {
       return revision
     },
     async close() {
-      await browser?.close().catch(() => {})
+      await (await browser?.catch(() => null))?.close().catch(() => {})
     },
   }
 }

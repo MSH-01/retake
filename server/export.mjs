@@ -2,12 +2,14 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { dataFolder } from './config.mjs'
+import { dataFolder, launchChrome } from './config.mjs'
 
 const STEP_TIMEOUT = 30000
 const MAX_SECONDS = 180
 export const FORMATS = { mp4: { fps: [60, 30], type: 'video/mp4' }, gif: { fps: [20], type: 'image/gif' }, png: { fps: [60], type: 'image/png' } }
 export const SCALES = [1, 2, 3]
+// Hardware decoders refuse H.264 larger than this on either side, and software ones can't play it smoothly. Matches MP4_SIDE in app/studio.tsx.
+const MP4_SIDE = 4096
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -39,7 +41,7 @@ export function createExports({ root, chrome, scenes, onChange }) {
   const describe = (item) =>
     item && { id: item.id, scene: item.scene, layout: item.layout, format: item.format, status: item.status, done: item.done, total: item.total, file: item.file, path: `${dataFolder(root)}/exports/${item.file}`, error: item.error }
 
-  async function render(item, { url, width, tune, fps, scale, audio, duration, at }) {
+  async function render(item, { url, width, tune, fps, scale: asked, audio, duration, at }) {
     const out = join(dir, item.file)
     const steps = 60 / fps
     let browser = null
@@ -49,11 +51,17 @@ export function createExports({ root, chrome, scenes, onChange }) {
       Promise.race([promise, item.stopped, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`A frame took over ${STEP_TIMEOUT / 1000}s`)), STEP_TIMEOUT) })]).finally(() => clearTimeout(timer))
     try {
       await mkdir(dir, { recursive: true })
-      const { chromium } = await import('playwright-core')
-      browser = await chromium.launch({ executablePath: chrome })
-      const context = await browser.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: scale })
-      const page = await context.newPage()
-      if (tune) await page.addInitScript((css) => { window.__retakeTune = css }, tune)
+      browser = await launchChrome(chrome)
+      let scale = asked
+      let context
+      let page
+      const prepare = async () => {
+        await context?.close()
+        context = await browser.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: scale })
+        page = await context.newPage()
+        if (tune) await page.addInitScript((css) => { window.__retakeTune = css }, tune)
+      }
+      await prepare()
       const run = (fn, arg) => guard(page.evaluate(fn, arg))
       const open = async () => {
         await guard(page.goto(`${url}/?embed=${item.scene}&layout=${item.layout}&still=0&proxy=1`, { waitUntil: 'load' }))
@@ -67,6 +75,12 @@ export function createExports({ root, chrome, scenes, onChange }) {
         const r = document.getElementById('scene').getBoundingClientRect()
         return { x: r.x, y: r.y, width: Math.round(r.width), height: Math.round(r.height) }
       })
+      const fits = Math.max(1, Math.min(scale, Math.floor(MP4_SIDE / Math.max(box.width, box.height))))
+      if (item.format === 'mp4' && fits < scale) {
+        scale = fits
+        await prepare()
+        state = await open()
+      }
       const cdp = await context.newCDPSession(page)
       const shoot = async (fast) => Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: fast, captureBeyondViewport: box.height > 1000, clip: { ...box, scale } })).data, 'base64')
 
