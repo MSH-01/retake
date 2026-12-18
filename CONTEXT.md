@@ -10,7 +10,7 @@
 - `server/proxy.mjs`: records the scrub stills in headless Chrome, one set per version of the source.
 - `app/tune.ts`: groups a pin's motions and builds the override rules that tune them, keeping each element's other transitions as they were; also generates spring curves as CSS `linear()`.
 - `app/dials.tsx`: the Tune tab: the picked element's dials (sliders, the curve editor, Play) and the tray of changes waiting to be sent.
-- `server/history.mjs`: versions of the scene's source in `.retake/history` (an index plus content-addressed blobs). Records after edits settle, names a version after the note being worked on, and checks a version out by writing its files back.
+- `server/history.mjs`: versions of the whole project, as commits in Retake's own git repository (`.retake/history/git`, work tree = project root, follows the project's .gitignore, never touches the project's git), plus `index.json` for labels, names and notes. Records after edits settle (it watches the project folder itself, since Vite only sees loaded files), names a version after the note being worked on, and checks a version out with `read-tree --reset -u`, which restores deleted files and removes added ones. Histories from before git are converted once on start (old `index.json` kept as `index.json.before-git`).
 - `server/source.mjs`: a Babel pass that stamps `data-retake-source="file:line:col"` on the project's own JSX elements.
 - `server/mcp.mjs`: the agent's tools, served over MCP and run from the shell, and the instructions every connected agent gets: work in batches, resolve notes, don't write in threads.
 - `server/studio.mjs`: how those tools reach the running studio, for frames and exports.
