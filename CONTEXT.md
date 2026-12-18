@@ -7,7 +7,9 @@
 - `server/handoff.mjs`: the Start agent button. The studio writes `<scene>.request` in the cache folder; a waiting `watch_notes` claims it by renaming it, so one session gets each request. Listening sessions each keep a `<pid>.listener` file.
 - `server/agents.mjs`: the Connect buttons (`app/connect.tsx`). Finds Claude Code and Codex on the PATH and registers `retake mcp` by running their own `mcp add`.
 - `server/export.mjs`: renders a scene to MP4 or GIF by stepping the virtual clock in headless Chrome and piping frames to ffmpeg. Files go to `.retake/exports`.
-- `server/proxy.mjs`: records the scrub stills in headless Chrome, one set per version of the source.
+- `server/proxy.mjs`: records the stills for scrubbing, and for playing scenes too heavy to run live, in headless Chrome. One set per version of the source; the scene last opened renders first.
+- `server/timeline.mjs`: reads timelines that take the studio's tab more than 1.5s, in headless Chrome: a rough pass (`rough=1`, 200ms steps) and then the exact one. Keeps all timelines on disk with the hashes of their source files.
+- `launchChrome` in `server/config.mjs`: the only way to start headless Chrome. Its flags put WebGL on the GPU (tens of times faster) and keep 2D canvases off it (also faster). `RETAKE_GPU=0` turns the GPU off.
 - `app/tune.ts`: groups a pin's motions and builds the override rules that tune them, keeping each element's other transitions as they were; also generates spring curves as CSS `linear()`.
 - `app/dials.tsx`: the Tune tab: the picked element's dials (sliders, the curve editor, Play) and the tray of changes waiting to be sent.
 - `server/history.mjs`: versions of the scene's source in `.retake/history` (an index plus content-addressed blobs). Records after edits settle, names a version after the note being worked on, and checks a version out by writing its files back.

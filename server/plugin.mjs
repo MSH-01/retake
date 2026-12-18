@@ -5,6 +5,7 @@ import { notedScenes, watchConfig } from './config.mjs'
 import { message } from './store.mjs'
 import { createProxies, proxyDir } from './proxy.mjs'
 import { createHistory } from './history.mjs'
+import { createTimelines } from './timeline.mjs'
 import { createAgents } from './agents.mjs'
 import { createHandoff, workable } from './handoff.mjs'
 import { createExports, FORMATS, SCALES } from './export.mjs'
@@ -42,6 +43,28 @@ export function retakePlugin({ config, store, skip = [] }) {
   let scanRevision = 1
   const widthOf = (scene, layout) => config.scenes.get(scene)?.widths[layout]
   const proxies = createProxies({ root: config.root, chrome: config.chrome, widthOf, onProgress: (scene, layout, proxy) => emit({ proxy: { scene, layout, ...proxy } }) })
+  let graph = null
+  // The scene's own files, and those of its clips, that Vite has loaded so far
+  const filesOf = (name) => {
+    const { entry, clips } = config.scenes.get(name)
+    const files = new Set()
+    const visit = (module) => {
+      if (!module?.file || files.has(module.file) || module.file.includes('/node_modules/') || !existsSync(module.file)) return
+      files.add(module.file)
+      for (const next of module.importedModules) visit(next)
+    }
+    for (const file of clips ? clips.map((clip) => config.scenes.get(clip.scene).entry) : [entry]) for (const module of graph?.getModulesByFile(file) ?? []) visit(module)
+    return [...files]
+  }
+  const aboutScene = (name, layout) => {
+    const { clips } = config.scenes.get(name)
+    return JSON.stringify([widthOf(name, layout), clips ?? null, clips?.map((clip) => config.scenes.get(clip.scene).entry) ?? config.scenes.get(name).entry])
+  }
+  const keepScan = (scene, layout, scan, key = `${scene}:${layout}:`) => {
+    scans.set(key, scan)
+    if (Number.isFinite(scan.duration)) void timelines.save(scene, layout, scan, filesOf(scene), aboutScene(scene, layout)).catch(() => {})
+  }
+  const timelines = createTimelines({ root: config.root, launch: proxies.launch, widthOf, revision: () => scanRevision, keep: keepScan, emit })
   const history = createHistory({
     root: config.root,
     skip,
@@ -76,6 +99,7 @@ export function retakePlugin({ config, store, skip = [] }) {
     exporter.sourceChanged()
     scans.clear()
     scanRevision += 1
+    timelines.invalidate()
     emit({ proxyStale: proxies.invalidate(revisionKey()) })
   }
 
@@ -104,6 +128,7 @@ export function retakePlugin({ config, store, skip = [] }) {
       refreshScenes()
     },
     configureServer(server) {
+      graph = server.moduleGraph
       const stopConfig = watchConfig(config, () => {
         const scenes = server.moduleGraph.getModuleById(`\0${SCENES}`)
         if (scenes) server.moduleGraph.invalidateModule(scenes)
@@ -168,12 +193,30 @@ export function retakePlugin({ config, store, skip = [] }) {
         const params = new URL(req.url ?? '/', 'http://retake').searchParams
         const scene = params.get('scene') ?? ''
         const layout = params.get('layout') ?? ''
-        if (!store.valid(scene)) return send(res, 400, { error: 'Bad scene' })
+        if (!store.valid(scene) || !widthOf(scene, layout)) return send(res, 400, { error: 'Bad scene or layout' })
         const key = `${scene}:${layout}:${params.get('variant') ?? ''}`
-        if (req.method === 'GET') return send(res, 200, { revision: scanRevision, scan: scans.get(key) ?? null })
+        if (req.method === 'GET') {
+          const revision = scanRevision
+          if (!scans.has(key)) {
+            const saved = await timelines.saved(scene, layout, aboutScene(scene, layout))
+            if (revision === scanRevision && !scans.has(key) && saved) {
+              if (!saved.fresh) return send(res, 200, { revision, scan: null, last: saved.scan, reading: timelines.reading(scene, layout) })
+              scans.set(key, saved.scan)
+              // Stopped before the exact one was read
+              if (saved.scan.rough && url && config.chrome) timelines.start(url, scene, layout)
+            }
+          }
+          return send(res, 200, { revision: scanRevision, scan: scans.get(key) ?? null, reading: timelines.reading(scene, layout) })
+        }
         if (req.method === 'POST') {
           const body = await bodyOf(req).catch(() => ({}))
-          if (body.revision === scanRevision && Number.isFinite(body.scan?.duration) && Array.isArray(body.scan?.beats)) scans.set(key, body.scan)
+          // The tab gave up on a heavy scene
+          if (body.read) {
+            if (!url || !config.chrome) return send(res, 200, { reading: false })
+            timelines.start(url, scene, layout)
+            return send(res, 200, { reading: true })
+          }
+          if (body.revision === scanRevision && Number.isFinite(body.scan?.duration) && Array.isArray(body.scan?.beats)) keepScan(scene, layout, body.scan, key)
           return send(res, 200, { ok: true })
         }
         return send(res, 405, { error: 'Method not allowed' })
@@ -187,11 +230,10 @@ export function retakePlugin({ config, store, skip = [] }) {
         if (params.has('frame')) {
           const revision = params.get('revision') ?? ''
           if (!/^[a-z0-9]+$/.test(revision)) return send(res, 400, { error: 'Bad revision' })
-          const file = join(proxyDir(config.root, scene, layout, revision), `${Number(params.get('frame'))}.webp`)
+          const file = join(proxyDir(config.root, scene, layout, revision), String(Number(params.get('frame'))))
           if (!existsSync(file)) return send(res, 404, { error: 'No such frame' })
           return createReadStream(file)
             .on('open', () => {
-              res.setHeader('content-type', 'image/webp')
               res.setHeader('cache-control', 'public, max-age=31536000, immutable')
             })
             .on('error', () => {
