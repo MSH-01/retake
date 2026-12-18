@@ -1,0 +1,52 @@
+name: Release
+
+# Publishes the version main is at. Raise it in a pull request first (npm version patch --no-git-tag-version), merge,
+# then run this from the Actions tab: it checks main, publishes to npm, then tags that commit and writes the GitHub
+# release. It never pushes to main. npm trusts this workflow by name (trusted publishing), so there is no token.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the tag and the release
+  id-token: write # prove to npm that this workflow is publishing
+
+concurrency: release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Check the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+          if npm view "retake-studio@$version" version >/dev/null 2>&1; then
+            echo "::error::retake-studio $version is already on npm. Raise the version in a pull request first."
+            exit 1
+          fi
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::There is already a v$version release."
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node --check bin/retake.mjs && for f in server/*.mjs; do node --check "$f"; done
+      - run: npm test
+
+      - run: npm publish
+
+      - name: Tag it and write the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
