@@ -71,12 +71,16 @@ export function retakePlugin({ config, store, skip = [] }) {
 
   const importOf = (name) => `import(${JSON.stringify(`/@fs${config.scenes.get(name).entry}`)})`
   const loaderOf = ({ name, clips }) => (clips ? `Promise.all([${clips.map((clip) => importOf(clip.scene)).join(', ')}])` : importOf(name))
-  const revisionKey = () => createHash('sha1').update(`${history.key()}${JSON.stringify(sceneList())}`).digest('hex').slice(0, 16)
+  const revisionKey = async () => createHash('sha1').update(`${await history.key().catch(() => Date.now())}${JSON.stringify(sceneList())}`).digest('hex').slice(0, 16)
+  let refreshes = 0
   const refreshScenes = () => {
     exporter.sourceChanged()
     scans.clear()
     scanRevision += 1
-    emit({ proxyStale: proxies.invalidate(revisionKey()) })
+    // Stills already recording stop now; the project's key, which can take a moment, says which ones to keep
+    const turn = ++refreshes
+    proxies.invalidate()
+    void revisionKey().then((key) => { if (turn === refreshes) emit({ proxyStale: proxies.invalidate(key) }) })
   }
 
   return {
@@ -96,11 +100,10 @@ export function retakePlugin({ config, store, skip = [] }) {
         const real = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'].map((name) => `const ${name} = globalThis.${name}.bind(globalThis);`)
         return { code: `${real.join(' ')} ${code}`, map: null }
       }
-      history.track(id)
     },
-    async handleHotUpdate({ file, read }) {
+    handleHotUpdate({ file }) {
       if (file.startsWith(store.notesDir) || /\.tmp$/.test(file) || skip.some((dir) => file.startsWith(dir))) return
-      if (history.change(file, await read())) emit({ history: true })
+      if (history.change(file)) emit({ history: true })
       refreshScenes()
     },
     configureServer(server) {
@@ -135,6 +138,7 @@ export function retakePlugin({ config, store, skip = [] }) {
         stopConfig()
         watcher?.close()
         agentWatcher?.close()
+        history.close()
         exporter.cancel()
         void proxies.close()
       })
@@ -284,7 +288,7 @@ export function retakePlugin({ config, store, skip = [] }) {
 
       server.middlewares.use('/__retake/history', async (req, res) => {
         try {
-          if (req.method === 'GET') return send(res, 200, history.list())
+          if (req.method === 'GET') return send(res, 200, await history.ready.then(() => history.list(), () => history.list()))
           if (req.method === 'POST') {
             const { id } = await bodyOf(req)
             return send(res, 200, await history.checkout(Number(id)))

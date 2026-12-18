@@ -60,7 +60,7 @@ Changes collect in a tray at the bottom of the Tune tab, across as many elements
 
 ### Versions
 
-Every change to the scene's source becomes a version, whether you made it or your agent did. Edits made while your agent works on a note fold into one version. When it resolves the note it names that version ("Eased morph, no spring"), and your note shows underneath, so two attempts at the same note are easy to tell apart. Rename any version from the list. Pick one from the version button in the top bar, or step through them with `[` and `]`, and press `'` to flip between two versions and compare them. Going to a version writes its files back to disk, so whichever one you leave it on is the one you keep. History lives in `.retake/history`, and each version keeps its own recorded stills, so flipping back and forth stays scrubbable.
+Every change to the scene's source becomes a version, whether you made it or your agent did. Edits made while your agent works on a note fold into one version. When it resolves the note it names that version ("Eased morph, no spring"), and your note shows underneath, so two attempts at the same note are easy to tell apart. Rename any version from the list. Pick one from the version button in the top bar, or step through them with `[` and `]`, and press `'` to flip between two versions and compare them. A version is a snapshot of the whole project, minus what your `.gitignore` leaves out, kept in a git repository of Retake's own so your own git is never touched. Going to a version writes its files back to disk, including files since deleted and the scene list in `retake.config.json`, and removes files added after it, so whichever one you leave it on is the one you keep. History lives in `.retake/history`, and each version keeps its own recorded stills, so flipping back and forth stays scrubbable.
 
 ## The agent
 
@@ -221,5 +221,5 @@ sequenceDiagram
 - A scene or composition can be at most 3 minutes long.
 - Seeking backwards replays from the start. Retake hides it with parked copies of the scene and recorded stills, but very long scenes take longer to settle.
 - Pins mark where you clicked; after a big layout change the marker can sit off its element until you re-pin.
-- Versions cover the files your scenes load through the studio. A file the scene stops importing, or one created after a version was recorded, is left alone when you switch to that version.
+- Versions need git installed. Large files in the project folder go into every version unless your `.gitignore` leaves them out.
 - The studio is for local use: it listens on 127.0.0.1 and has no authentication.
