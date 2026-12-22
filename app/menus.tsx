@@ -84,7 +84,7 @@ export function SceneMenu({ name, parent, onScene, onClip, onBack }: {
 }
 
 /** Options that are rarely changed. The button stays lit while reduced motion is on. */
-export function MoreMenu({ still, onStill }: { still: boolean; onStill: () => void }) {
+export function MoreMenu({ still, onStill, autoplay, onAutoplay }: { still: boolean; onStill: () => void; autoplay: boolean; onAutoplay: () => void }) {
   const { open, setOpen, box } = useMenu()
   const [, changed] = useState(0)
   const theme = readTheme()
@@ -96,6 +96,10 @@ export function MoreMenu({ still, onStill }: { still: boolean; onStill: () => vo
           <div role="group" aria-label="Theme">
             <span>Theme</span>
             {(['system', 'light', 'dark'] satisfies Theme[]).map((key) => <button key={key} type="button" className="btn ed-flat" aria-pressed={theme === key} onClick={() => { setTheme(key); changed((n) => n + 1) }}>{key[0].toUpperCase() + key.slice(1)}</button>)}
+          </div>
+          <div role="group" aria-label="Autoplay">
+            <span>Autoplay</span>
+            {[false, true].map((on) => <button key={String(on)} type="button" className="btn ed-flat" aria-pressed={autoplay === on} onClick={() => { if (autoplay !== on) onAutoplay() }}>{on ? 'On' : 'Off'}</button>)}
           </div>
           <div role="group" aria-label="Reduced motion">
             <span>Reduced motion</span>

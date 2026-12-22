@@ -79,7 +79,10 @@ function Viewer() {
   const [ended, setEnded] = useState(false)
   const [still, setStill] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
   const motionOverride = useRef(false)
-  const [playing, setPlaying] = useState(true)
+  const [autoplay, setAutoplay] = useState(() => { try { return localStorage.getItem('retake:autoplay') === '1' } catch { return false } })
+  const autoplayRef = useRef(autoplay)
+  autoplayRef.current = autoplay
+  const [playing, setPlaying] = useState(autoplay)
   const [speed, setSpeed] = useState(1)
   const [muted, setMuted] = useState(() => { try { return localStorage.getItem('retake:muted') === '1' } catch { return false } })
   const [revision, replay] = useState(0)
@@ -527,6 +530,7 @@ function Viewer() {
   const [grid, setGrid] = useState(() => { try { return localStorage.getItem('retake:grid') === '1' } catch { return false } })
   const [searching, setSearching] = useState(false)
   const openExport = useRef<((still?: boolean) => void) | null>(null)
+  const toggleAutoplay = () => setAutoplay(on => { try { localStorage.setItem('retake:autoplay', on ? '0' : '1') } catch {} return !on })
   const toggleStill = () => { motionOverride.current = true; setStill(value => !value) }
   const toggleGrid = () => { try { localStorage.setItem('retake:grid', grid ? '0' : '1') } catch {} setGrid(!grid) }
   const toggleView = (next: 'big' | 'dim') => { setPicking(false); setView(view === next ? null : next) }
@@ -550,7 +554,7 @@ function Viewer() {
     if (next === name) return
     void saveDrafts()
     landing.current = to.at === undefined ? null : { at: Math.max(0, to.at), place: to.place }
-    if (to.at !== undefined) setPlaying(false)
+    if (to.at !== undefined || !autoplayRef.current) setPlaying(false)
     setPicking(false)
     setFocusId(null)
     if (scenes.find(scene => scene.name === next)?.clips) setTab('notes')
@@ -715,6 +719,7 @@ function Viewer() {
     add('View', 'grid', grid ? 'Hide grid' : 'Show grid', toggleGrid, { keys: 'G' })
     for (const [key, size] of widths) if (key !== layout) add('View', `layout-${key}`, `Switch to ${key}`, () => changeLayout(key), { hint: `${size} wide`, words: 'size layout resolution' })
     for (const theme of ['system', 'light', 'dark'] as const) if (theme !== readTheme()) add('View', `theme-${theme}`, `${theme[0].toUpperCase()}${theme.slice(1)} theme`, () => setTheme(theme), { words: 'mode appearance' })
+    add('View', 'autoplay', autoplay ? 'Turn off autoplay' : 'Turn on autoplay', toggleAutoplay, { words: 'start play open' })
     add('View', 'motion', still ? 'Turn off reduced motion' : 'Turn on reduced motion', toggleStill)
     if (playable) {
       const beats = comp ? (scan?.clips ?? []).flatMap(clip => clip.beats.filter(beat => beat.at >= clip.in && beat.at <= clip.in + clip.length).map(beat => ({ name: beat.name, at: clip.at + beat.at - clip.in, clip: titleOf(clip.scene) }))) : (scan?.beats ?? []).map(beat => ({ ...beat, clip: '' }))
@@ -754,7 +759,7 @@ function Viewer() {
           <button type="button" className="btn ed-flat" aria-pressed={grid} onClick={toggleGrid} title={grid ? 'Hide grid (G)' : 'Show grid (G)'} aria-label="Grid"><GridIcon /></button>
           <button type="button" className="btn ed-flat" aria-pressed={view === 'dim'} onClick={() => toggleView('dim')} title="Darken everything else (D)" aria-label="Darken everything else"><DimIcon /></button>
           <button type="button" className="btn ed-flat" onClick={() => toggleView('big')} title="Fill the window (F)" aria-label="Fill the window"><ExpandIcon /></button>
-          <MoreMenu still={still} onStill={toggleStill} />
+          <MoreMenu still={still} onStill={toggleStill} autoplay={autoplay} onAutoplay={toggleAutoplay} />
         </div>
       </div>
       <div className="ed-rail" aria-orientation="vertical" role="toolbar" aria-label="Tools">
