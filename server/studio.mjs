@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { launchChrome } from './config.mjs'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -38,13 +39,12 @@ export function createStudio({ config, store }) {
       const size = widthOf(scene, layout)
       const base = await running()
       if (!config.chrome) throw new Error(NO_CHROME)
-      const { chromium } = await import('playwright-core')
-      const browser = await chromium.launch({ executablePath: config.chrome })
+      const browser = await launchChrome(config.chrome)
       try {
         const page = await browser.newPage({ viewport: { width: size.width, height: 1000 }, deviceScaleFactor: 2 })
         const seek = async (to) => {
           await page.goto(`${base}/?embed=${scene}&layout=${size.layout}&still=0&frame=1&seek=${Math.round(to)}`, { waitUntil: 'load' })
-          await page.waitForSelector('html[data-seeked], [role=alert]', { timeout: 60000 })
+          await page.waitForSelector('html[data-seeked], [role=alert]', { timeout: 300000 })
           const error = await page.locator('#root > [role=alert]').first().textContent({ timeout: 1 }).catch(() => null)
           if (error) throw new Error(error)
           return page.evaluate(() => Number(document.documentElement.dataset.length) || null)

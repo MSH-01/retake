@@ -229,6 +229,8 @@ button.ed-size:focus-visible { outline-offset: -2px; }
 .ed-group > .ed-play { width: 44px; height: 28px; padding: 0; }
 .ed-group > .ed-speed:not(.btn) { width: auto; padding: 0 9px 0 13px; font: 11.5px/1 var(--mono); }
 .ed-group > .ed-speed[data-on] { color: var(--strong); font-weight: 600; }
+.ed-group > .ed-loop[aria-pressed=false] { color: rgb(var(--tint) / .3); }
+.ed-group > .ed-loop[aria-pressed=true] { color: var(--strong); }
 .ed-speed + button::before { content: ''; position: absolute; left: 0; width: 1px; height: 12px; background: rgb(var(--tint) / .14); }
 .ed-group > .ed-speed + button:not(.btn) { position: relative; }
 .ed-time { font: 500 15px var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.02em; white-space: nowrap; }

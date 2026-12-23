@@ -250,7 +250,7 @@ export function createTools({ config, store }) {
       inputSchema: z.object({
         scene: z.string(),
         format: z.enum(['mp4', 'gif', 'png']).optional().describe('Default mp4, with the soundtrack. png is one frame, at at_ms'),
-        scale: z.number().int().min(1).max(3).optional().describe('Pixels per CSS pixel. Default 2, which keeps slow-moving text smooth'),
+        scale: z.number().int().min(1).max(3).optional().describe('Pixels per CSS pixel. Default 2, which keeps slow-moving text smooth. An mp4 drops to the largest that keeps both sides within 4096px, so it plays everywhere'),
         fps: z.union([z.literal(60), z.literal(30)]).optional().describe('For mp4. Default 60'),
         at_ms: z.number().min(0).max(180000).optional().describe('The frame to save, for png'),
         layout: z.string().optional().describe('A width name from the scene. Default is its first'),

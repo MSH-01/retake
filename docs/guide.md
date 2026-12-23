@@ -219,6 +219,7 @@ sequenceDiagram
 - Animations triggered by the user (hover, click, scroll) have no timeline until something triggers them. Script the trigger inside the scene for now.
 - Video, Lottie's own player, and WebGL that keeps its own clock are not virtualised yet. Pins on a canvas record a position only.
 - A scene or composition can be at most 3 minutes long.
+- A scene too heavy to run live plays from its render instead, at 30 frames a second, and the preview says so. The blue line on the timeline shows how much is rendered. Until that reaches the playhead, the scene plays as fast as it can. Exports are always full quality.
 - Seeking backwards replays from the start. Retake hides it with parked copies of the scene and recorded stills, but very long scenes take longer to settle.
 - Pins mark where you clicked; after a big layout change the marker can sit off its element until you re-pin.
 - Versions need git installed. Large files in the project folder go into every version unless your `.gitignore` leaves them out.

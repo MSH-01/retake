@@ -7,6 +7,11 @@ import { createSequence } from './sequence'
 import './runtime.css'
 
 const QUIET_MS = 600
+// A step that takes longer than this, on average over SLOW_STEPS, can't play live
+const SLOW_STEP_MS = 40
+const SLOW_STEPS = 24
+// A rough scan moves this far at a time. Timers still fire when they should; only what the scene does per frame is coarser.
+const ROUGH_MS = 200
 const MAX_MS = 180000
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -24,15 +29,31 @@ class Boundary extends Component<{ children: ReactNode; onError: (message: strin
   }
 }
 
-// A scan runs the whole scene as fast as it can, only for its timing. Left to draw, a WebGL scene queues
-// hundreds of frames at once that nobody sees, which can stall the GPU for the whole browser.
+// A scan runs the whole scene as fast as it can, only for its timing. Left to draw, a canvas scene spends most of
+// the scan on frames nobody sees, and a WebGL one queues hundreds at once, which can stall the GPU for the whole browser.
 function skipDrawing() {
+  for (const context of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D]) {
+    if (!context) continue
+    for (const name of ['fill', 'stroke', 'fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText', 'drawImage', 'putImageData']) {
+      Object.defineProperty(context.prototype, name, { configurable: true, writable: true, value: () => {} })
+    }
+  }
   for (const context of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
     if (!context) continue
     for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
       if (name in context.prototype) Object.defineProperty(context.prototype, name, { configurable: true, writable: true, value: () => {} })
     }
   }
+}
+
+// Browsers allow a page about 16 WebGL contexts, so the studio keeps fewer copies of a scene that uses them
+let webgl = false
+function watchContexts() {
+  const native = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, type: string, options?: unknown) => RenderingContext | null
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, options?: unknown) {
+    if (type.includes('webgl')) webgl = true
+    return native.call(this, type, options)
+  } as typeof HTMLCanvasElement.prototype.getContext
 }
 
 function fakeReducedMotion() {
@@ -49,6 +70,7 @@ export async function boot(params: URLSearchParams) {
   const still = params.get('still') === '1'
   if (still) fakeReducedMotion()
   if (params.has('scan')) skipDrawing()
+  watchContexts()
   const nativeRaf = window.requestAnimationFrame.bind(window)
   const nativeCancelRaf = window.cancelAnimationFrame.bind(window)
   const realNow = performance.now.bind(performance)
@@ -80,7 +102,7 @@ export async function boot(params: URLSearchParams) {
   const elapsedNow = () => clock.now() - startedAt
   const position = () => elapsedNow() - loopStart
   const send = (extra = {}) =>
-    parent.postMessage({ type: 'retake:status', frame: clock.frame, elapsed: elapsedNow(), position: position(), loop, staticScene, ended, ...extra }, location.origin)
+    parent.postMessage({ type: 'retake:status', frame: clock.frame, elapsed: elapsedNow(), position: position(), loop, staticScene, ended, webgl, ...extra }, location.origin)
   const fail = (error: unknown) => {
     if (failed) return
     failed = true
@@ -238,14 +260,23 @@ export async function boot(params: URLSearchParams) {
     goal = target
     const pass = loop
     await hold()
+    let spent = 0
+    let steps = 0
+    let told = false
     try {
       for (let guard = 0; guard < 60 * 60 * 5 && !failed; guard++) {
         if (started() && position() >= goal) break
         if (loop > pass && (sequence || (params.has('frame') && pass > 0))) break
         if (ended && endsAt !== null && position() >= endsAt) break
         await waitTurn()
+        const began = realNow()
         await time.step(1)
         watchQuiet()
+        spent += realNow() - began
+        if (++steps === SLOW_STEPS) {
+          if (!told && spent / steps > SLOW_STEP_MS) send({ slow: told = true })
+          spent = steps = 0
+        }
       }
     } catch (error) {
       fail(error)
@@ -264,10 +295,18 @@ export async function boot(params: URLSearchParams) {
   const scan = async () => {
     await hold()
     let duration: number | null = null
+    const rough = params.has('rough')
+    const budget = Number(params.get('budget')) || Infinity
+    const began = realNow()
     try {
       for (let guard = 0; guard < (MAX_MS / 1000) * 60 * (clips?.length ?? 1) && !failed; guard++) {
         if (loop >= 2 || ended) break
-        await time.step(1)
+        // Too heavy to read here without holding up the scene being watched: the studio has it read elsewhere
+        if (realNow() - began > budget) {
+          send({ overBudget: true })
+          return
+        }
+        await (rough ? time.advance(ROUGH_MS) : time.step(1))
         watchQuiet()
       }
       if (sequence) duration = sequence.result?.duration ?? null
@@ -276,7 +315,10 @@ export async function boot(params: URLSearchParams) {
     } catch (error) {
       fail(error)
     }
-    send({ scan: { duration, beats: beats.filter((beat) => beat.loop === 1).map(({ name, at }) => ({ name, at })), ...(sequence?.result ? { clips: sequence.result.clips, height: document.getElementById('scene')?.offsetHeight } : {}) } })
+    const found = { duration, beats: beats.filter((beat) => beat.loop === 1).map(({ name, at }) => ({ name, at })), ...(sequence?.result ? { clips: sequence.result.clips, height: document.getElementById('scene')?.offsetHeight } : {}) }
+    // For the server, when it is the one reading
+    Object.assign(window, { __retakeScan: failed ? { error: failure } : { scan: found } })
+    send({ scan: found })
   }
   const startLoop = (next: number, at = elapsedNow()) => {
     loop = next
@@ -424,6 +466,7 @@ export async function boot(params: URLSearchParams) {
     const message = document.createElement('p')
     message.setAttribute('role', 'alert')
     message.textContent = `This scene could not load: ${errorText(error)}`
+    Object.assign(window, { __retakeScan: { error: errorText(error) } })
     document.getElementById('root')!.replaceChildren(message)
   }
 }

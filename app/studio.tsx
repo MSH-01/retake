@@ -10,7 +10,7 @@ export type Layout = string
 export type Beat = { name: string; at: number }
 /** Where a clip sits in its composition: `at` is composition time; `in` and its beats are the clip's own. */
 export type PlacedClip = { scene: string; at: number; in: number; length: number; beats: Beat[] }
-export type Scan = { duration: number | null; beats: Beat[]; clips?: PlacedClip[]; height?: number }
+export type Scan = { duration: number | null; beats: Beat[]; clips?: PlacedClip[]; height?: number; rough?: boolean }
 export type Status = 'pending' | 'acknowledged' | 'resolved' | 'dismissed'
 export type Message = { role: 'human' | 'agent'; content: string; at: string }
 export type Note = {
@@ -78,6 +78,7 @@ export type Proxy = {
   count: number
   fps: number
   start: number
+  loops: boolean
   width: number
   height: number
   revision: string
@@ -92,7 +93,7 @@ export const startAgent = (example: string) => call<Agent>(agentUrl(example), 'P
 const waitingOnYou = (note: Note) => note.status === 'acknowledged' && note.thread.at(-1)?.role === 'agent'
 export const workable = (note: Note) => Boolean(note.text.trim()) && (note.status === 'pending' || (note.status === 'acknowledged' && !waitingOnYou(note)))
 
-export type StudioEvent = { agent?: boolean; export?: ExportState; scene?: string; proxy?: Proxy & { scene: string; layout: Layout }; proxyStale?: string; history?: boolean }
+export type StudioEvent = { agent?: boolean; export?: ExportState; scene?: string; proxy?: Proxy & { scene: string; layout: Layout }; proxyStale?: string; timeline?: { scene: string; layout: Layout; scan?: Scan; error?: boolean }; history?: boolean }
 
 export type Version = { id: number; at: string; label: string; name?: string; note?: string; changed: string[]; from?: number }
 export type History = { current: number; pending: boolean; versions: Version[] }
@@ -109,9 +110,15 @@ export function subscribeStudio(onEvent: (event: StudioEvent) => void) {
   return () => source.close()
 }
 
-export async function loadScan(example: string, layout: Layout, variant: string): Promise<{ revision: number; scan: Scan | null } | null> {
+export async function loadScan(example: string, layout: Layout, variant: string): Promise<{ revision: number; scan: Scan | null; last?: Scan; reading?: boolean } | null> {
   const response = await fetch(`/__retake/scan?scene=${encodeURIComponent(example)}&layout=${layout}&variant=${encodeURIComponent(variant)}`)
   return response.ok ? response.json() : null
+}
+
+/** Has the server read a timeline that is too heavy for this tab. It arrives as an event; false if the server can't. */
+export async function readScan(example: string, layout: Layout): Promise<boolean> {
+  const response = await fetch(`/__retake/scan?scene=${encodeURIComponent(example)}&layout=${layout}&variant=`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ read: true }) })
+  return response.ok && (await response.json()).reading
 }
 
 export function saveScan(example: string, layout: Layout, variant: string, revision: number, scan: Scan) {
@@ -139,38 +146,43 @@ export function proxyIndex(proxy: Proxy | null, ms: number) {
 export const proxyFrame = (example: string, layout: Layout, proxy: Proxy, index: number) =>
   `/__retake/proxy?scene=${encodeURIComponent(example)}&layout=${layout}&revision=${proxy.revision}&frame=${index}`
 
-export type CoverApi = { show: (ms: number) => void; hide: () => void }
+export type CoverApi = { show: (ms: number, playing?: boolean) => void; hide: () => void }
+
+// Stills kept in memory, and how many to have decoded ahead of the playhead
+const KEPT_STILLS = 240
+const STILLS_AHEAD = 12
 
 export function Cover({ api, example, layout, proxy, backdrop }: { api: RefObject<CoverApi | null>; example: string; layout: Layout; proxy: Proxy | null; backdrop: string | null }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const images = useRef({ key: '', list: [] as HTMLImageElement[] })
-  const wanted = useRef<number | null>(null)
-  useEffect(() => {
-    if (!proxy) return
-    const key = `${example}:${layout}:${proxy.revision}`
-    const cache = images.current
-    if (cache.key !== key) { cache.key = key; cache.list = [] }
-    for (let index = cache.list.length; index < proxy.count; index++) {
-      const image = new Image()
-      image.decoding = 'async'
-      image.src = proxyFrame(example, layout, proxy, index)
-      cache.list.push(image)
-    }
-  }, [example, layout, proxy])
+  const images = useRef({ key: '', list: new Map<number, { image: HTMLImageElement; ready: Promise<void>; done: boolean }>() })
+  // Counts calls to show, so a still that loads late can't cover a newer one
+  const turn = useRef({ asked: 0, drawn: 0, showing: false })
   useImperativeHandle(api, () => {
+    const load = (index: number) => {
+      const key = `${example}:${layout}:${proxy!.revision}`
+      const cache = images.current
+      if (cache.key !== key) { cache.key = key; cache.list = new Map() }
+      const kept = cache.list.get(index)
+      if (kept) {
+        cache.list.delete(index)
+        cache.list.set(index, kept)
+        return kept
+      }
+      const image = new Image()
+      image.src = proxyFrame(example, layout, proxy!, index)
+      const still = { image, done: false, ready: image.decode().then(() => { still.done = true }, () => { cache.list.delete(index) }) }
+      cache.list.set(index, still)
+      if (cache.list.size > KEPT_STILLS) cache.list.delete(cache.list.keys().next().value!)
+      return still
+    }
     const hide = () => {
-      wanted.current = null
+      turn.current.showing = false
       if (canvas.current) canvas.current.hidden = true
     }
-    const draw = (ms: number) => {
+    const draw = (image: HTMLImageElement, order: number) => {
       const el = canvas.current
-      const index = proxyIndex(proxy, ms)
-      const image = index === null ? undefined : images.current.list[index]
-      if (!el || !image) { hide(); return }
-      if (!image.complete || !image.naturalWidth) {
-        image.addEventListener('load', () => { if (wanted.current === ms) draw(ms) }, { once: true })
-        return
-      }
+      if (!el || !turn.current.showing || order < turn.current.drawn) return
+      turn.current.drawn = order
       if (el.width !== image.naturalWidth) el.width = image.naturalWidth
       if (el.height !== image.naturalHeight) el.height = image.naturalHeight
       const context = el.getContext('2d')
@@ -178,8 +190,18 @@ export function Cover({ api, example, layout, proxy, backdrop }: { api: RefObjec
       context?.drawImage(image, 0, 0)
       el.hidden = false
     }
-    return { show: (ms) => { wanted.current = ms; draw(ms) }, hide }
-  }, [proxy])
+    const show = (ms: number, playing = false) => {
+      const index = proxyIndex(proxy, ms)
+      if (index === null) { hide(); return }
+      const order = ++turn.current.asked
+      turn.current.showing = true
+      const still = load(index)
+      if (still.done) draw(still.image, order)
+      else void still.ready.then(() => { if (still.done) draw(still.image, order) })
+      if (playing) for (let i = 1; i <= STILLS_AHEAD && index + i < proxy!.count; i++) load(index + i)
+    }
+    return { show, hide }
+  }, [proxy, example, layout])
   return <canvas ref={canvas} className="pg-proxy" hidden aria-hidden="true" style={backdrop ? { background: backdrop } : undefined} />
 }
 
@@ -872,6 +894,9 @@ export function AgentBar({ example, notes, beforeStart }: { example: string; not
 
 export type ExportState = { id: string; scene: string; layout: Layout; format: 'mp4' | 'gif' | 'png'; status: 'rendering' | 'encoding' | 'ready' | 'failed' | 'cancelled'; done: number; total: number | null; file: string; path: string; error?: string } | null
 
+// The largest side an MP4 can have and still play everywhere. The server holds exports to it too.
+const MP4_SIDE = 4096
+
 export function ExportMenu({ opener, onStill, example, layout, width, height, duration, hasAudio, disabled, look }: { opener: RefObject<((still?: boolean) => void) | null>; onStill: () => void; example: string; layout: Layout; width: number; height: number; duration: number | null; hasAudio: boolean; disabled: boolean; look: () => { tune: string; at: number } }) {
   const { open, setOpen, box } = useMenu()
   const [state, setState] = useState<ExportState>(null)
@@ -881,7 +906,8 @@ export function ExportMenu({ opener, onStill, example, layout, width, height, du
   const [videoScale, setVideoScale] = useState(2)
   const [stillScale, setStillScale] = useState(3)
   const still = format === 'png'
-  const scale = still ? stillScale : videoScale
+  const scales = [1, 2, 3].filter((n) => n === 1 || format !== 'mp4' || Math.max(width, height) * n <= MP4_SIDE)
+  const scale = still ? stillScale : Math.min(videoScale, scales.at(-1)!)
   // A still is of the frame on screen, so playback stops on it
   const pick = (next: typeof format) => { if (next === 'png') onStill(); setFormat(next) }
   useImperativeHandle(opener, () => (asStill) => { if (asStill) pick('png'); else if (still) pick('mp4'); setOpen(true) })
@@ -930,7 +956,7 @@ export function ExportMenu({ opener, onStill, example, layout, width, height, du
             <>
               {choice('Format', format, [['mp4', 'MP4'], ['gif', 'GIF'], ['png', 'Still']], pick)}
               {format === 'mp4' && choice('Frame rate', fps, [[60, '60'], [30, '30']], setFps)}
-              {choice('Scale', scale, [[1, '1×'], [2, '2×'], [3, '3×']], still ? setStillScale : setVideoScale)}
+              {choice('Scale', scale, scales.map((n) => [n, `${n}×`]), still ? setStillScale : setVideoScale)}
               {hasAudio && format === 'mp4' && <label className="ed-export-row">Soundtrack<input type="checkbox" role="switch" className="ed-switch" checked={sound} onChange={(event) => setSound(event.target.checked)} /></label>}
               <p className="ed-export-spec">{Math.round(width * scale)} × {Math.round(height * scale)}{still ? ` · at ${seconds(look().at)}` : duration ? ` · ${seconds(duration)}` : ''}<small>{still ? 'The frame on screen as a lossless PNG, including unsent tuning.' : 'Exports what you see, including unsent tuning.'}</small></p>
               <button type="button" className="btn btn-primary" onClick={() => void start()}>{still ? 'Export still' : `Export ${format.toUpperCase()}`}</button>
