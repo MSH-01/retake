@@ -527,6 +527,22 @@ function Viewer() {
     }, slots.length <= 1 ? 0 : IDLE_MS)
     return () => clearTimeout(timer)
   }, [scan, still, staticScene, ready, slots, seeks, playing, heavy, webgl])
+  // Looping goes back to the start, so a copy waits there: wrapping round is then a swap, not a reload.
+  // The copy that just played to the end is no use parked there, so it goes.
+  useEffect(() => {
+    const duration = scan?.duration
+    if (!repeat || !duration || still || staticScene || !ready || lock || heavy) return
+    const spare = slots.filter(s => s.id !== liveId.current && s.id !== loopSlot.current && s.id !== swap.current)
+    const spent = spare.filter(s => s.ready && s.at !== null && s.at >= duration - 2 * FRAME)
+    if (spent.length) { setSlots(list => list.filter(s => !spent.includes(s))); return }
+    if (spare.some(s => (s.at !== null && s.at < FRAME) || (!s.ready && s.src === jump(0)))) return
+    const timer = setTimeout(() => {
+      if (inFlight.current) return
+      const id = nextSlot.current++
+      setSlots(list => [...list, { id, gen: 0, src: jump(0), at: null, ready: false }])
+    }, playing ? 500 : 0)
+    return () => clearTimeout(timer)
+  }, [repeat, scan, still, staticScene, ready, slots, playing, heavy, lock])
   useEffect(() => {
     let current = true
     setNotesFor(null)
@@ -813,7 +829,8 @@ function Viewer() {
     </div>
     <div className="ed-group" role="toolbar" aria-label="Playback options">
       <button type="button" className="ed-speed" data-on={speed !== 1 || undefined} disabled={transportDisabled} onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])} title="Change the playback speed" aria-label={`Playback speed ${speed}×`}>{speed}×</button>
-      <button type="button" className="ed-loop" aria-pressed={repeat} onClick={toggleRepeat} title={repeat ? 'Looping: plays again from the start (L)' : 'Not looping: stops at the end (L)'} aria-label="Loop"><LoopIcon /></button>
+      <button type="button" className="ed-toggle" aria-pressed={repeat} onClick={toggleRepeat} title={repeat ? 'On: plays again from the start (L)' : 'Off: stops at the end (L)'}><LoopIcon />Loop</button>
+      <button type="button" className="ed-toggle" aria-pressed={autoplay} onClick={toggleAutoplay} title={autoplay ? 'On: plays as soon as a scene opens' : 'Off: scenes open paused'}><PlayIcon />Autoplay</button>
       {audio && <button type="button" onClick={toggleMute} title={muted ? 'Unmute the soundtrack (M)' : 'Mute the soundtrack (M)'} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <SoundOffIcon /> : <SoundOnIcon />}</button>}
     </div>
   </div>
@@ -900,7 +917,7 @@ function Viewer() {
           <button type="button" className="btn ed-flat" aria-pressed={grid} onClick={toggleGrid} title={grid ? 'Hide grid (G)' : 'Show grid (G)'} aria-label="Grid"><GridIcon /></button>
           <button type="button" className="btn ed-flat" aria-pressed={view === 'dim'} onClick={() => toggleView('dim')} title="Darken everything else (D)" aria-label="Darken everything else"><DimIcon /></button>
           <button type="button" className="btn ed-flat" onClick={() => toggleView('big')} title="Fill the window (F)" aria-label="Fill the window"><ExpandIcon /></button>
-          <MoreMenu still={still} onStill={toggleStill} autoplay={autoplay} onAutoplay={toggleAutoplay} />
+          <MoreMenu still={still} onStill={toggleStill} />
         </div>
       </div>
       <div className="ed-rail" aria-orientation="vertical" role="toolbar" aria-label="Tools">
