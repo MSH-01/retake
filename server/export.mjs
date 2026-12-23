@@ -6,7 +6,7 @@ import { dataFolder, launchChrome } from './config.mjs'
 
 const STEP_TIMEOUT = 30000
 const MAX_SECONDS = 180
-export const FORMATS = { mp4: { fps: [60, 30], type: 'video/mp4' }, gif: { fps: [20], type: 'image/gif' }, png: { fps: [60], type: 'image/png' } }
+export const FORMATS = { mp4: { fps: [60, 30], type: 'video/mp4' }, gif: { fps: [20], type: 'image/gif' }, png: { fps: [60], type: 'image/png' }, zip: { fps: [60], type: 'application/zip' } }
 export const SCALES = [1, 2, 3]
 // Hardware decoders refuse H.264 larger than this on either side, and software ones can't play it smoothly. Matches MP4_SIDE in app/studio.tsx.
 const MP4_SIDE = 4096
@@ -41,7 +41,7 @@ export function createExports({ root, chrome, scenes, onChange }) {
   const describe = (item) =>
     item && { id: item.id, scene: item.scene, layout: item.layout, format: item.format, status: item.status, done: item.done, total: item.total, file: item.file, path: `${dataFolder(root)}/exports/${item.file}`, error: item.error }
 
-  async function render(item, { url, width, tune, fps, scale: asked, audio, duration, at }) {
+  async function render(item, { url, width, tune, fps, scale: asked, audio, duration, at, shots }) {
     const out = join(dir, item.file)
     const steps = 60 / fps
     let browser = null
@@ -83,6 +83,26 @@ export function createExports({ root, chrome, scenes, onChange }) {
       }
       const cdp = await context.newCDPSession(page)
       const shoot = async (fast) => Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: fast, captureBeyondViewport: box.height > 1000, clip: { ...box, scale } })).data, 'base64')
+
+      if (item.format === 'zip') {
+        // One pass forward through the scene, taking each still on the way, the same frames a video would have
+        const files = []
+        const step = 1000 / 60
+        item.total = Math.max(1, Math.round((shots.at(-1).at - state.position) / step))
+        for (const shot of shots) {
+          while (shot.at > state.position + step / 2 && !state.ended && state.loop < 2) {
+            const frames = Math.max(1, Math.min(20, Math.round((shot.at - state.position) / step)))
+            state = await run((n) => window.__studio.step(n), frames)
+            item.done = Math.min(item.total, item.done + frames)
+            onChange(describe(item))
+          }
+          if (state.loop >= 2) throw new Error(`${shot.name} is past the end of the scene`)
+          files.push({ name: shot.name, data: await guard(shoot(false)) })
+        }
+        await writeFile(out, zip(files))
+        item.status = 'ready'
+        return
+      }
 
       if (item.format === 'png') {
         // Stepped there like a video is, so the still is the same frame a video would have
@@ -150,15 +170,15 @@ export function createExports({ root, chrome, scenes, onChange }) {
 
   return {
     state: () => describe(job ?? last),
-    start(url, { scene, layout, format, fps, scale, sound, tune, duration, at }) {
+    start(url, { scene, layout, format, fps, scale, sound, tune, duration, at, shots }) {
       if (job) throw new Error('An export is already running')
       const { widths, audio } = scenes.get(scene)
-      const item = { id: stamp(), scene, layout, format, status: 'rendering', done: 0, total: duration && format !== 'png' ? Math.ceil((duration * fps) / 1000) : null, cancelled: false, error: undefined }
+      const item = { id: stamp(), scene, layout, format, status: 'rendering', done: 0, total: duration && format !== 'png' && format !== 'zip' ? Math.ceil((duration * fps) / 1000) : null, cancelled: false, error: undefined }
       item.file = `${scene}-${layout}-${item.id}.${format}`
       item.stopped = new Promise((_, reject) => { item.stop = reject })
       item.stopped.catch(() => {})
       job = item
-      void render(item, { url, width: widths[layout], tune, fps, scale, audio: sound && format === 'mp4' ? audio : null, duration, at })
+      void render(item, { url, width: widths[layout], tune, fps, scale, audio: sound && format === 'mp4' ? audio : null, duration, at, shots })
       return describe(item)
     },
     cancel() {
@@ -171,4 +191,61 @@ export function createExports({ root, chrome, scenes, onChange }) {
     },
     fileOf: (id) => (last?.id === id && last.status === 'ready' ? { path: join(dir, last.file), name: last.file, type: FORMATS[last.format].type } : null),
   }
+}
+
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1
+  return n >>> 0
+})
+const crc32 = (data) => {
+  let c = 0xffffffff
+  for (const byte of data) c = CRC[(c ^ byte) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+/** A zip of the files as they are: PNGs don't shrink, so nothing is compressed */
+export function zip(files) {
+  const parts = []
+  const central = []
+  let offset = 0
+  const now = new Date()
+  const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)
+  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()
+  for (const { name, data } of files) {
+    const path = Buffer.from(name)
+    const crc = crc32(data)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0x0800, 6)
+    local.writeUInt16LE(time, 10)
+    local.writeUInt16LE(date, 12)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(data.length, 18)
+    local.writeUInt32LE(data.length, 22)
+    local.writeUInt16LE(path.length, 26)
+    const entry = Buffer.alloc(46)
+    entry.writeUInt32LE(0x02014b50, 0)
+    entry.writeUInt16LE(20, 4)
+    entry.writeUInt16LE(20, 6)
+    entry.writeUInt16LE(0x0800, 8)
+    entry.writeUInt16LE(time, 12)
+    entry.writeUInt16LE(date, 14)
+    entry.writeUInt32LE(crc, 16)
+    entry.writeUInt32LE(data.length, 20)
+    entry.writeUInt32LE(data.length, 24)
+    entry.writeUInt16LE(path.length, 28)
+    entry.writeUInt32LE(offset, 42)
+    parts.push(local, path, data)
+    central.push(entry, path)
+    offset += 30 + path.length + data.length
+  }
+  const size = central.reduce((n, b) => n + b.length, 0)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(files.length, 8)
+  end.writeUInt16LE(files.length, 10)
+  end.writeUInt32LE(size, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...parts, ...central, end])
 }

@@ -56,7 +56,7 @@ export function noteLabel(note: Note) {
 
 const notesUrl = (example: string, id?: string) => `/__retake/notes${id ? `/${encodeURIComponent(id)}` : ''}?scene=${encodeURIComponent(example)}`
 
-async function call<T>(url: string, method: string, body?: object): Promise<T> {
+export async function call<T>(url: string, method: string, body?: object): Promise<T> {
   const response = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined })
   if (!response.ok) throw new Error(`${method} ${url} failed: ${response.status}`)
   return response.json()
@@ -892,89 +892,7 @@ export function AgentBar({ example, notes, beforeStart }: { example: string; not
   )
 }
 
-export type ExportState = { id: string; scene: string; layout: Layout; format: 'mp4' | 'gif' | 'png'; status: 'rendering' | 'encoding' | 'ready' | 'failed' | 'cancelled'; done: number; total: number | null; file: string; path: string; error?: string } | null
-
-// The largest side an MP4 can have and still play everywhere. The server holds exports to it too.
-const MP4_SIDE = 4096
-
-export function ExportMenu({ opener, onStill, example, layout, width, height, duration, hasAudio, disabled, look }: { opener: RefObject<((still?: boolean) => void) | null>; onStill: () => void; example: string; layout: Layout; width: number; height: number; duration: number | null; hasAudio: boolean; disabled: boolean; look: () => { tune: string; at: number } }) {
-  const { open, setOpen, box } = useMenu()
-  const [state, setState] = useState<ExportState>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [format, setFormat] = useState<'mp4' | 'gif' | 'png'>('mp4')
-  const [fps, setFps] = useState(60)
-  const [videoScale, setVideoScale] = useState(2)
-  const [stillScale, setStillScale] = useState(3)
-  const still = format === 'png'
-  const scales = [1, 2, 3].filter((n) => n === 1 || format !== 'mp4' || Math.max(width, height) * n <= MP4_SIDE)
-  const scale = still ? stillScale : Math.min(videoScale, scales.at(-1)!)
-  // A still is of the frame on screen, so playback stops on it
-  const pick = (next: typeof format) => { if (next === 'png') onStill(); setFormat(next) }
-  useImperativeHandle(opener, () => (asStill) => { if (asStill) pick('png'); else if (still) pick('mp4'); setOpen(true) })
-  const [sound, setSound] = useState(true)
-  useEffect(() => {
-    let current = true
-    void call<{ export: ExportState }>('/__retake/export', 'GET').then((data) => { if (current) setState(data.export) }).catch(() => {})
-    const unsubscribe = subscribeStudio((event) => { if (event.export) setState(event.export) })
-    return () => { current = false; unsubscribe() }
-  }, [])
-  const busy = state?.status === 'rendering' || state?.status === 'encoding'
-  const percent = state?.total ? Math.min(99, Math.floor((state.done / state.total) * 100)) : null
-  const progress = state?.status === 'encoding' ? 'Finishing the file…' : percent !== null ? `Rendering ${percent}%` : `Rendering frame ${state?.done ?? 0}`
-  const start = async () => {
-    setError(null)
-    if (still) onStill()
-    const response = await fetch('/__retake/export', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ scene: example, layout, format, fps: format === 'gif' ? 20 : still ? 60 : fps, scale, sound: hasAudio && sound, duration, ...look() }),
-    }).catch(() => null)
-    const data = await response?.json().catch(() => null)
-    if (response?.ok && data) setState(data.export)
-    else setError(data?.error ?? 'Could not reach Retake. Is it still running?')
-  }
-  const choice = <T extends string | number>(label: string, value: T, options: [T, string][], set: (value: T) => void) => (
-    <div className="ed-export-row">
-      <span>{label}</span>
-      <div className="ed-segment" role="group" aria-label={label}>{options.map(([key, text]) => <button key={key} type="button" aria-pressed={value === key} onClick={() => set(key)}>{text}</button>)}</div>
-    </div>
-  )
-  return (
-    <div className="ed-export" ref={box}>
-      <button type="button" className="btn btn-primary ed-export-button" aria-expanded={open} aria-haspopup="dialog" disabled={disabled && !busy} onClick={() => setOpen((value) => !value)} title="Export this scene as a video, GIF or still">
-        {busy ? (percent !== null ? `Exporting ${percent}%` : 'Exporting…') : 'Export'}
-      </button>
-      {open && (
-        <div className="ed-export-menu" role="dialog" aria-label="Export">
-          {busy ? (
-            <>
-              <p role="status">{progress}</p>
-              <progress max={state.total ?? undefined} value={state.status === 'encoding' ? state.total ?? undefined : state.total ? Math.min(state.done, state.total) : undefined} />
-              <button type="button" className="btn btn-secondary" onClick={() => void call('/__retake/export', 'DELETE').catch(() => {})}>Cancel</button>
-            </>
-          ) : (
-            <>
-              {choice('Format', format, [['mp4', 'MP4'], ['gif', 'GIF'], ['png', 'Still']], pick)}
-              {format === 'mp4' && choice('Frame rate', fps, [[60, '60'], [30, '30']], setFps)}
-              {choice('Scale', scale, scales.map((n) => [n, `${n}×`]), still ? setStillScale : setVideoScale)}
-              {hasAudio && format === 'mp4' && <label className="ed-export-row">Soundtrack<input type="checkbox" role="switch" className="ed-switch" checked={sound} onChange={(event) => setSound(event.target.checked)} /></label>}
-              <p className="ed-export-spec">{Math.round(width * scale)} × {Math.round(height * scale)}{still ? ` · at ${seconds(look().at)}` : duration ? ` · ${seconds(duration)}` : ''}<small>{still ? 'The frame on screen as a lossless PNG, including unsent tuning.' : 'Exports what you see, including unsent tuning.'}</small></p>
-              <button type="button" className="btn btn-primary" onClick={() => void start()}>{still ? 'Export still' : `Export ${format.toUpperCase()}`}</button>
-              {(error || state?.status === 'failed') && <p className="ed-export-error" role="alert">{error ?? state?.error}</p>}
-              {state?.status === 'ready' && (
-                <div className="ed-export-done">
-                  <span title={state.path}>{state.file}</span>
-                  <a href={`/__retake/export?file=${encodeURIComponent(state.id)}`} download={state.file}>Download</a>
-                  <small>Saved in {state.path?.slice(0, -state.file!.length - 1)}</small>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
+export type ExportState = { id: string; scene: string; layout: Layout; format: 'mp4' | 'gif' | 'png' | 'zip'; status: 'rendering' | 'encoding' | 'ready' | 'failed' | 'cancelled'; done: number; total: number | null; file: string; path: string; error?: string } | null
 
 export function Versions() {
   const [history, setHistory] = useState<History | null>(null)

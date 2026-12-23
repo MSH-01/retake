@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { scenes } from 'virtual:retake/scenes'
 import { TunePanel, type Picked } from './dials'
 import { describeTunes, groupsOf, rulesFor, untuned, type Group, type Tune, type Tuned } from './tune'
-import { AgentBar, Cover, ExportMenu, FRAME, NotesPanel, Timeline, Versions, beatAt, clipAt, closed, createNote, loadNotes, loadProxy, loadScan, patchNote, readScan, startAgent, saveScan, seconds, removeNote, subscribeStudio, timeOf, workable, type CoverApi, type Layout, type Note, type Placed, type Proxy, type Reported, type Scan } from './studio'
+import { ExportMenu, type ExportOpener } from './export'
+import { AgentBar, Cover, FRAME, NotesPanel, Timeline, Versions, beatAt, clipAt, closed, createNote, loadNotes, loadProxy, loadScan, patchNote, readScan, startAgent, saveScan, seconds, removeNote, subscribeStudio, timeOf, workable, type CoverApi, type Layout, type Note, type Placed, type Proxy, type Reported, type Scan } from './studio'
 import { elementAt, inspect, labelOf, motionOf, startPicking, stopPicking, type Box, type Target } from './inspect'
 import { usePeaks, useSoundtrack } from './soundtrack'
 import { CameraIcon, ChevronLeftIcon, ChevronRightIcon, CommentIcon, DimIcon, ExpandIcon, GridIcon, NoteIcon, LoopIcon, PauseIcon, PlayIcon, ReduceIcon, SoundOffIcon, SoundOnIcon, TuneIcon } from './icons'
@@ -663,7 +664,7 @@ function Viewer() {
   const big = view === 'big'
   const [grid, setGrid] = useState(() => { try { return localStorage.getItem('retake:grid') === '1' } catch { return false } })
   const [searching, setSearching] = useState(false)
-  const openExport = useRef<((still?: boolean) => void) | null>(null)
+  const openExport: ExportOpener = useRef(null)
   const toggleAutoplay = () => setAutoplay(on => { try { localStorage.setItem('retake:autoplay', on ? '0' : '1') } catch {} return !on })
   const toggleStill = () => { motionOverride.current = true; setStill(value => !value) }
   const toggleGrid = () => { try { localStorage.setItem('retake:grid', grid ? '0' : '1') } catch {} setGrid(!grid) }
@@ -846,8 +847,9 @@ function Viewer() {
     if (playable) add('Actions', 'tune', 'Tune an element', () => { setView(null); pickWith('tune') }, { keys: 'T', words: 'animation easing duration' })
     if (notes.some(workable)) add('Actions', 'agent', 'Send notes to the agent', () => void sendNotes().catch(() => {}), { keys: SEND_KEYS, words: 'start claude codex' })
     if (playable) {
-      add('Actions', 'export', 'Export video', () => openExport.current?.(), { words: 'render mp4 gif download save' })
-      add('Actions', 'still', 'Export this frame', () => openExport.current?.(true), { words: 'still image png screenshot picture download save' })
+      add('Actions', 'export', 'Export video', () => openExport.current?.('mp4'), { words: 'render mp4 gif download save' })
+      add('Actions', 'still', 'Export this frame', () => openExport.current?.('png'), { words: 'still image png screenshot picture download save' })
+      if (scan?.clips?.length) add('Actions', 'stills', 'Export stills of every clip', () => { setView(null); openExport.current?.('zip') }, { words: 'precomp comp png zip images batch download save' })
     }
     add('Actions', 'loop', repeat ? 'Stop looping' : 'Loop playback', toggleRepeat, { keys: 'L', words: 'repeat replay' })
     if (audio) add('Actions', 'mute', muted ? 'Unmute the soundtrack' : 'Mute the soundtrack', toggleMute, { keys: 'M', words: 'sound audio' })
@@ -880,7 +882,7 @@ function Viewer() {
         <Versions />
       </div>
       <div className="ed-bar-side ed-bar-end">
-        <ExportMenu opener={openExport} example={name} layout={layout} width={width} height={height} duration={scan?.duration ?? null} hasAudio={Boolean(selected.audio)} disabled={transportDisabled} look={() => ({ tune: appliedCss.current, at: position.current })} onStill={() => setPlaying(false)} />
+        <ExportMenu opener={openExport} example={name} layout={layout} width={width} height={height} duration={scan?.duration ?? null} hasAudio={Boolean(selected.audio)} disabled={transportDisabled} look={() => ({ tune: appliedCss.current, at: position.current })} onStill={() => setPlaying(false)} clips={scan?.clips} proxy={stills} />
       </div>
     </header>
     {view === 'dim' && <div className="ed-shade" onClick={() => setView(null)} />}
@@ -894,7 +896,7 @@ function Viewer() {
           ? <button type="button" className="ed-size" onClick={() => changeLayout(nextWidth[0])} title={`Switch to ${nextWidth[0]}, ${nextWidth[1]} wide`}>{size}</button>
           : <p className="ed-size">{size}</p>}
         <div className="ed-tools" role="toolbar" aria-label="View">
-          <button type="button" className="btn ed-flat" disabled={transportDisabled} onClick={() => { setView(null); openExport.current?.(true) }} title="Export this frame as a PNG" aria-label="Export this frame"><CameraIcon /></button>
+          <button type="button" className="btn ed-flat" disabled={transportDisabled} onClick={() => { setView(null); openExport.current?.('png') }} title="Export this frame as a PNG" aria-label="Export this frame"><CameraIcon /></button>
           <button type="button" className="btn ed-flat" aria-pressed={grid} onClick={toggleGrid} title={grid ? 'Hide grid (G)' : 'Show grid (G)'} aria-label="Grid"><GridIcon /></button>
           <button type="button" className="btn ed-flat" aria-pressed={view === 'dim'} onClick={() => toggleView('dim')} title="Darken everything else (D)" aria-label="Darken everything else"><DimIcon /></button>
           <button type="button" className="btn ed-flat" onClick={() => toggleView('big')} title="Fill the window (F)" aria-label="Fill the window"><ExpandIcon /></button>
