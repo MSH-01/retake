@@ -78,7 +78,7 @@
 }
 /* Drawn on top of the scene, which is the same in both themes */
 [data-theme=dark] .ed-overlay { --ink: #111011; --ink-3: #6b6669; --panel: #fff; --accent: #021cff; --standby: #a85f00; --closed: #dcd7d9; }
-[data-theme=dark] :is(.ed-scenes-menu, .ed-versions-menu, .ed-export-menu) { --panel: #242122; --hover: #322e30; }
+[data-theme=dark] :is(.ed-scenes-menu, .ed-versions-menu, .ed-export-box) { --panel: #242122; --hover: #322e30; }
 [data-theme=dark] .st-audio { filter: invert(1); }
 
 * { box-sizing: border-box; }
@@ -527,11 +527,8 @@ button.ed-size:focus-visible { outline-offset: -2px; }
 .ed-agents + .ed-agents-note { padding: 8px 12px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 11px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
 .ed-agents + .ed-agents-note[data-error] { color: var(--danger); }
 .st-agent-help button { margin-left: 4px; padding: 0; border: 0; background: transparent; color: var(--accent-text); }
-.ed-export-menu > .btn { height: 32px; }
 
-.ed-export { position: relative; }
 .ed-export-button { font-variant-numeric: tabular-nums; }
-.ed-export-menu { position: absolute; top: calc(100% + 12px); right: 0; z-index: 30; display: flex; flex-direction: column; gap: 10px; width: 260px; padding: 12px; border-radius: 10px; background: var(--panel); box-shadow: var(--pop); white-space: normal; transform-origin: 100% 0; animation: ed-menu-in 140ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ed-more { position: relative; display: flex; }
 /* Hangs off the bar as more of the same cells: square, hairlines, no gap */
 .ed-more-menu { position: absolute; top: calc(100% + 1px); right: 0; z-index: 30; width: 270px; border: 1px solid var(--line); border-width: 0 0 1px 1px; background: var(--panel); box-shadow: 0 12px 24px -12px rgb(0 0 0 / .3); }
@@ -539,19 +536,7 @@ button.ed-size:focus-visible { outline-offset: -2px; }
 .ed-more-menu > div + div { border-top: 1px solid var(--line); }
 .ed-more-menu span { flex: 1; align-self: center; padding-left: 10px; color: var(--ink-3); }
 .ed-more-menu .ed-flat { width: auto; padding: 0 10px; border-left: 1px solid var(--line); font-size: 10.5px; }
-.ed-export-menu p { margin: 0; font-variant-numeric: tabular-nums; }
-.ed-export-menu small { color: var(--ink-3); font-size: 11px; line-height: 1.45; }
-.ed-export-menu progress { width: 100%; height: 4px; accent-color: var(--accent); }
-.ed-export-row { display: flex; align-items: center; justify-content: space-between; min-height: 26px; color: var(--ink-2); }
-.ed-export-row input { margin: 0; }
-label.ed-export-row { cursor: pointer; }
-.ed-export-menu .ed-export-spec { padding-top: 10px; border-top: 1px solid var(--line-2); font: 12px/18px var(--mono); }
-.ed-export-spec small { display: block; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-.ed-export-menu .ed-export-error { color: var(--danger); line-height: 1.45; overflow-wrap: anywhere; }
-.ed-export-done { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding-top: 10px; border-top: 1px solid var(--line-2); }
-.ed-export-done span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ed-export-done a { color: var(--accent-text); font-weight: 500; text-decoration: none; }
-@media (prefers-reduced-motion: reduce) { .ed-export-menu { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ed-export-box { animation: none; } }
 
 /* Search. Its full height is centred and the top stays put as results come and go. Group names sit in a column of their own, like the timeline's row names. */
 .ed-omni { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: max(16px, 50vh - 210px) 16px 16px; border: 0; background: transparent; color: var(--ink); font-size: 11px; }
@@ -573,3 +558,44 @@ label.ed-export-row { cursor: pointer; }
 .ed-omni [role=option] small { flex: none; max-width: 50%; overflow: hidden; color: var(--ink-3); font: 10.5px/1.5 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .ed-omni-list p { margin: 0; padding: 0 12px 0 calc(var(--names) + 13px); color: var(--ink-3); line-height: 26px; overflow-wrap: anywhere; }
 @media (max-width: 480px) { .ed-strip { grid-template-columns: minmax(0, 1fr) auto auto; } }
+
+/* Export: one dialog with every setting. Stills of every clip widen it for the grid. */
+.ed-export-dialog { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 16px; border: 0; background: transparent; color: var(--ink); font-size: 12px; }
+.ed-export-dialog[open] { display: flex; align-items: center; justify-content: center; }
+.ed-export-dialog::backdrop { background: rgb(12 11 12 / .6); }
+.ed-export-box { display: flex; flex-direction: column; width: 100%; max-width: 440px; max-height: min(680px, 100%); border-radius: 10px; background: var(--panel); box-shadow: var(--pop); animation: ed-menu-in 140ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ed-export-box:focus { outline: none; }
+.ed-export-dialog[data-wide] .ed-export-box { max-width: 760px; }
+.ed-export-box header, .ed-export-box footer { display: flex; flex: none; align-items: center; gap: 10px; padding: 10px 12px; }
+.ed-export-box header { border-bottom: 1px solid var(--line); }
+.ed-export-box header h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.ed-export-box header > span { flex: 1; color: var(--ink-3); font: 11px var(--mono); }
+.ed-export-box header .ed-flat { margin: -4px -6px -4px 0; }
+.ed-export-settings { display: flex; flex: none; flex-direction: column; padding: 6px 12px; }
+.ed-export-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; color: var(--ink-2); }
+.ed-export-row + .ed-export-row { border-top: 1px solid var(--line-2); }
+.ed-export-row input { margin: 0; }
+label.ed-export-row { cursor: pointer; }
+.ed-export-clips-head { display: flex; flex: none; justify-content: space-between; padding: 10px 12px 0; border-top: 1px solid var(--line); color: var(--ink-2); }
+.ed-export-toggle { padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: 11px; cursor: pointer; }
+.ed-export-toggle:hover:not(:disabled) { color: var(--ink); }
+.ed-export-clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; min-height: 0; margin: 0; padding: 10px 12px 12px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.ed-export-clips label { display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
+.ed-export-clips input { position: absolute; opacity: 0; pointer-events: none; }
+.ed-export-thumb { display: block; overflow: hidden; border-radius: 6px; background: var(--wash); box-shadow: inset 0 0 0 1px var(--line); opacity: .4; }
+.ed-export-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ed-export-clips label[data-picked] .ed-export-thumb { opacity: 1; box-shadow: 0 0 0 2px var(--accent); }
+.ed-export-clips input:focus-visible + .ed-export-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ed-export-name { display: flex; gap: 6px; min-width: 0; color: var(--ink-3); font-size: 11px; white-space: nowrap; }
+.ed-export-clips label[data-picked] .ed-export-name { color: var(--ink); }
+.ed-export-name b { color: var(--ink-4); font: 500 10px/16px var(--mono); }
+.ed-export-name small { margin-left: auto; color: var(--ink-4); font: 10px/16px var(--mono); }
+.ed-export-box footer { border-top: 1px solid var(--line); }
+.ed-export-spec { flex: 1; min-width: 0; margin: 0; font: 12px/18px var(--mono); font-variant-numeric: tabular-nums; }
+.ed-export-spec small { display: block; color: var(--ink-3); font: 11px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+.ed-export-progress { display: flex; flex-direction: column; gap: 4px; width: 140px; color: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ed-export-progress progress { width: 100%; height: 4px; accent-color: var(--accent); }
+.ed-export-error { margin: 0; padding: 0 12px 10px; color: var(--danger); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.ed-export-done { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line-2); }
+.ed-export-done > span { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--mono); }
+.ed-export-done small { overflow: hidden; color: var(--ink-3); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; text-overflow: ellipsis; }

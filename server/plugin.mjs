@@ -306,9 +306,11 @@ export function retakePlugin({ config, store, skip = [] }) {
           }
           if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' })
           if (!url) return send(res, 503, { error: 'Not listening yet' })
-          const { scene, layout, format, fps, scale, sound, tune, duration, at } = await bodyOf(req)
+          const { scene, layout, format, fps, scale, sound, tune, duration, at, shots } = await bodyOf(req)
           if (!store.valid(scene) || !widthOf(scene, layout)) return send(res, 400, { error: 'Bad scene or layout' })
           if (!Object.hasOwn(FORMATS, format) || !FORMATS[format].fps.includes(fps) || !SCALES.includes(scale)) return send(res, 400, { error: 'Bad export settings' })
+          const stills = format === 'zip' && Array.isArray(shots) ? shots.filter((shot) => Number.isFinite(shot?.at) && shot.at >= 0 && shot.at <= 180_000) : []
+          if (format === 'zip' && (!stills.length || stills.length !== shots.length || stills.length > 200)) return send(res, 400, { error: 'Stills need 1 to 200 frames, each in the first 3 minutes of the scene' })
           if (format === 'png' && !(Number.isFinite(at) && at >= 0 && at <= 180_000)) return send(res, 400, { error: 'Stills work in the first 3 minutes of a scene' })
           return send(res, 200, {
             export: exporter.start(url, {
@@ -321,6 +323,9 @@ export function retakePlugin({ config, store, skip = [] }) {
               tune: typeof tune === 'string' ? tune.slice(0, 200_000) : '',
               duration: Number.isFinite(duration) ? duration : null,
               at,
+              shots: stills
+                .map((shot, i) => ({ at: shot.at, name: `${typeof shot.name === 'string' && shot.name ? shot.name.replace(/[^\w.-]+/g, '-').slice(0, 60) : String(i + 1).padStart(2, '0')}.png` }))
+                .sort((a, b) => a.at - b.at),
             }),
           })
         } catch (error) {
